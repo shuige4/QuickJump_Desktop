@@ -214,6 +214,37 @@ namespace Work
         private static Icon? _appIcon;
         private static bool _iconTried;
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+
+        /// <summary>让任意窗口的标题栏跟随主题（夜间主题下不再是刺眼的白色标题栏）</summary>
+        internal static void ApplyTitleBar(Form f)
+        {
+            if (f == null || !f.IsHandleCreated) return;
+            int on = Dark ? 1 : 0;
+            try
+            {
+                // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE（Win10 2004+），19 是更早版本的编号
+                if (DwmSetWindowAttribute(f.Handle, 20, ref on, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(f.Handle, 19, ref on, sizeof(int));
+
+                // 属性改完系统不一定马上重画：先按失活刷一次再刷回激活，标题栏才会整块换色
+                SendMessage(f.Handle, 0x0086, IntPtr.Zero, IntPtr.Zero);   // WM_NCACTIVATE(false)
+                SendMessage(f.Handle, 0x0086, (IntPtr)1, IntPtr.Zero);     // WM_NCACTIVATE(true)
+                RedrawWindow(f.Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0100 | 0x0400);
+            }
+            catch
+            {
+                // 老系统上没有这个属性，忽略即可
+            }
+        }
+
         /// <summary>统一风格的右键菜单（白底 + 蓝色悬停 + 细边框）</summary>
         internal static void StyleMenu(ContextMenuStrip menu, float fontSize = 9.5f)
         {
@@ -276,18 +307,11 @@ namespace Work
             }
         }
 
-        /// <summary>统一风格的普通按钮：primary = 主色底白字，secondary = 描边按钮</summary>
+        /// <summary>统一风格的普通按钮：primary = 主色底白字，secondary = 描边按钮（都是圆角，不用方角原生按钮）</summary>
         internal static Button MakeButton(string text, int width, int height, bool primary)
         {
-            var b = new Button
-            {
-                Text = text,
-                FlatStyle = FlatStyle.Flat,
-                Size = new Size(Px(width), Px(height)),
-                Font = new Font("Microsoft YaHei UI", 9.5F, primary ? FontStyle.Bold : FontStyle.Regular),
-                Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false
-            };
+            var b = new RoundButton(text, Px(width), Px(height),
+                primary ? BtnKind.Primary : BtnKind.Secondary);
             StyleButton(b, primary);
             return b;
         }
@@ -295,6 +319,13 @@ namespace Work
         /// <summary>按当前主题刷新按钮配色（切换夜间模式后调用）</summary>
         internal static void StyleButton(Button b, bool primary)
         {
+            if (b is RoundButton rb)
+            {
+                rb.Kind = primary ? BtnKind.Primary : BtnKind.Secondary;
+                rb.Invalidate();
+                return;
+            }
+
             b.UseVisualStyleBackColor = false;
             if (primary)
             {
@@ -315,6 +346,25 @@ namespace Work
             }
         }
 
+        /// <summary>顶栏那种贴在工具条上的小按钮</summary>
+        internal static void StyleBarButton(Button b)
+        {
+            if (b is RoundButton rb)
+            {
+                rb.Kind = BtnKind.Bar;
+                rb.Invalidate();
+                return;
+            }
+
+            b.UseVisualStyleBackColor = false;
+            b.BackColor = BarBtnBg;
+            b.ForeColor = BarBtnFg;
+            b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.BorderColor = BarBtnBorder;
+            b.FlatAppearance.MouseOverBackColor = BarBtnHover;
+            b.FlatAppearance.MouseDownBackColor = BarBtnDown;
+        }
+
         internal static GraphicsPath Rounded(Rectangle r, int radius)
         {
             var gp = new GraphicsPath();
@@ -328,6 +378,483 @@ namespace Work
             gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             gp.CloseFigure();
             return gp;
+        }
+    }
+
+    /// <summary>按钮配色角色：主色 / 描边 / 顶栏小按钮</summary>
+    internal enum BtnKind
+    {
+        Primary,
+        Secondary,
+        Bar
+    }
+
+    /// <summary>自绘圆角按钮：所有配色都实时读 Ui 里的主题色，切主题只需 Invalidate</summary>
+    internal sealed class RoundButton : Button
+    {
+        private BtnKind _kind = BtnKind.Secondary;
+        private bool _hover;
+        private bool _down;
+
+        internal RoundButton(string text, int width, int height, BtnKind kind)
+        {
+            Text = text;
+            _kind = kind;
+            Size = new Size(width, height);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            UseVisualStyleBackColor = false;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            Font = new Font("Microsoft YaHei UI", 9.5F,
+                kind == BtnKind.Primary ? FontStyle.Bold : FontStyle.Regular);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.Opaque, true);
+            BackColor = Color.Transparent;
+        }
+
+        /// <summary>
+        /// 把控件窗口裁成圆角，避免原生 Button 在矩形边界上留下 1px 方角描边。
+        /// </summary>
+        private void ApplyShape()
+        {
+            if (Width < 6 || Height < 6) return;
+            int radius = _kind == BtnKind.Bar ? Ui.Px(7) : Ui.Px(8);
+            using (var path = Ui.Rounded(new Rectangle(0, 0, Width, Height), radius))
+            {
+                if (path.PointCount == 0) return;
+                var old = Region;
+                Region = new Region(path);
+                old?.Dispose();
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyShape();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyShape();
+        }
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal BtnKind Kind
+        {
+            get => _kind;
+            set
+            {
+                if (_kind == value) return;
+                _kind = value;
+                Font = new Font("Microsoft YaHei UI", 9.5F,
+                    value == BtnKind.Primary ? FontStyle.Bold : FontStyle.Regular);
+                ApplyShape();
+                Invalidate();
+            }
+        }
+
+        /// <summary>描边按钮但文字用主色（比如「编辑」）</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool AccentText { get; set; }
+
+        /// <summary>指定文字色（比如删除按钮选中时变红），Color.Empty 表示跟主题走</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal Color TextOverride { get; set; } = Color.Empty;
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // 圆角外面的四个角要跟父容器同色，否则会露出一块方角
+            var parentBg = Parent?.BackColor ?? Ui.Bg;
+            if (parentBg.IsEmpty) parentBg = Ui.Bg;
+            using (var back = new SolidBrush(parentBg)) g.FillRectangle(back, ClientRectangle);
+
+            Color fill, border, fg;
+            int radius;
+            switch (_kind)
+            {
+                case BtnKind.Primary:
+                    fill = _down ? Ui.AccentDown : _hover ? Ui.AccentHover : Ui.Accent;
+                    border = fill;
+                    fg = Color.White;
+                    radius = Ui.Px(8);
+                    break;
+                case BtnKind.Bar:
+                    fill = _down ? Ui.BarBtnDown : _hover ? Ui.BarBtnHover : Ui.BarBtnBg;
+                    border = Ui.BarBtnBorder;
+                    fg = Ui.BarBtnFg;
+                    radius = Ui.Px(7);
+                    break;
+                default:
+                    fill = _down ? Ui.SecondDown : _hover ? Ui.SecondHover : Ui.SecondBg;
+                    border = Ui.SecondBorder;
+                    fg = AccentText ? Ui.Accent : Ui.SecondFg;
+                    radius = Ui.Px(8);
+                    break;
+            }
+
+            if (!Enabled)
+            {
+                fill = _kind == BtnKind.Primary ? Ui.Tint(Ui.Accent, 0.55f) : Ui.SecondBg;
+                border = _kind == BtnKind.Primary ? fill : Ui.SecondBorder;
+                fg = _kind == BtnKind.Primary ? Color.White : Ui.TextSub;
+            }
+            else if (_kind != BtnKind.Primary && TextOverride != Color.Empty)
+            {
+                fg = TextOverride;
+            }
+
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = Ui.Rounded(r, radius))
+            {
+                if (path.PointCount > 0)
+                {
+                    using var brush = new SolidBrush(fill);
+                    g.FillPath(brush, path);
+                    if (_kind != BtnKind.Primary || !Enabled)
+                    {
+                        using var pen = new Pen(border, 1f);
+                        g.DrawPath(pen, path);
+                    }
+                }
+            }
+
+            var textRect = new Rectangle(Ui.Px(5), 0, Math.Max(4, Width - Ui.Px(10)), Height);
+            TextRenderer.DrawText(g, Text, Font, textRect, fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    /// <summary>顶栏的项目选择器：圆角描边 + 下拉菜单，替代方硬的 ComboBox</summary>
+    internal sealed class ProjectPicker : Control
+    {
+        private readonly List<string> _items = new();
+        private int _index = -1;
+        private bool _hover;
+
+        internal event EventHandler? SelectionChanged;
+
+        internal ProjectPicker()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Font = new Font("Microsoft YaHei UI", 9.5F);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            Size = new Size(Ui.Px(180), Ui.Px(28));
+        }
+
+        internal int Count => _items.Count;
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal int SelectedIndex
+        {
+            get => _index;
+            set
+            {
+                int v = _items.Count == 0 ? -1 : Math.Clamp(value, 0, _items.Count - 1);
+                if (_index == v) return;
+                _index = v;
+                Invalidate();
+                SelectionChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        internal void SetItems(IEnumerable<string> names, int index)
+        {
+            _items.Clear();
+            _items.AddRange(names);
+            _index = _items.Count == 0 ? -1 : Math.Clamp(index, 0, _items.Count - 1);
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left) OpenMenu();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var parentBg = Parent?.BackColor ?? Ui.BarBg;
+            if (parentBg.IsEmpty) parentBg = Ui.BarBg;
+            using (var back = new SolidBrush(parentBg)) g.FillRectangle(back, ClientRectangle);
+
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = Ui.Rounded(r, Ui.Px(7)))
+            {
+                if (path.PointCount > 0)
+                {
+                    using var brush = new SolidBrush(_hover ? Ui.BarBtnHover : Ui.BarBtnBg);
+                    g.FillPath(brush, path);
+                    using var pen = new Pen(_hover ? Ui.Accent : Ui.BarBtnBorder, 1f);
+                    g.DrawPath(pen, path);
+                }
+            }
+
+            int arrow = Ui.Px(15);
+            var textRect = new Rectangle(Ui.Px(10), 0, Math.Max(4, Width - Ui.Px(10) - arrow), Height);
+            var text = _index >= 0 && _index < _items.Count ? _items[_index] : "（没有项目）";
+            TextRenderer.DrawText(g, text, Font, textRect, Ui.TextMain,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+
+            // 小箭头
+            float s = Ui.Scale;
+            int cx = Width - Ui.Px(14), cy = Height / 2;
+            using var penArrow = new Pen(Ui.TextSub, Math.Max(1.2f, 1.2f * s))
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            };
+            g.DrawLines(penArrow, new[]
+            {
+                new PointF(cx - 4 * s, cy - 2f * s),
+                new PointF(cx, cy + 2.4f * s),
+                new PointF(cx + 4 * s, cy - 2f * s)
+            });
+        }
+
+        private void OpenMenu()
+        {
+            var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
+            if (_items.Count == 0)
+            {
+                menu.Items.Add(new ToolStripMenuItem("还没有项目") { Enabled = false });
+            }
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var it = new ToolStripMenuItem(_items[i]);
+                if (i == _index)
+                {
+                    // 当前项目用主色 + Tag="color"，让菜单样式别把它刷成普通文字色
+                    it.Tag = "color";
+                    it.ForeColor = Ui.Accent;
+                }
+                int pick = i;
+                it.Click += (_, _) => SelectedIndex = pick;
+                menu.Items.Add(it);
+            }
+
+            Ui.StyleMenu(menu, 9.5f);
+            menu.Closed += (_, _) =>
+            {
+                try { BeginInvoke(new Action(menu.Dispose)); }
+                catch { /* 控件已销毁，交给 GC */ }
+            };
+            menu.Show(this, new Point(0, Height + Ui.Px(4)));
+        }
+    }
+
+    /// <summary>极简滚动条：只有一根圆角滑块，不滚的时候淡出消失</summary>
+    internal sealed class ThinScrollBar : Control
+    {
+        private readonly System.Windows.Forms.Timer _anim = new() { Interval = 30 };
+        private int _alpha;
+        private int _hold;
+        private int _value;
+        private int _max;
+        private int _view;
+        private bool _hover;
+        private bool _drag;
+        private int _dragOffset;
+
+        internal event Action<int>? Scrolled;
+
+        internal ThinScrollBar()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Width = Ui.Px(8);
+            BackColor = Ui.Bg;
+            Visible = false;
+            _anim.Tick += OnAnimTick;
+        }
+
+        internal void SetRange(int view, int max)
+        {
+            _view = Math.Max(0, view);
+            _max = Math.Max(0, max);
+            _value = Math.Clamp(_value, 0, _max);
+            if (_max <= 0)
+            {
+                _alpha = 0;
+                Visible = false;
+                _anim.Stop();
+            }
+            Invalidate();
+        }
+
+        internal void SetValue(int v)
+        {
+            _value = Math.Clamp(v, 0, _max);
+            Invalidate();
+        }
+
+        /// <summary>滚动 / 鼠标靠右时把滑块亮出来，然后自动淡出</summary>
+        internal void Pulse()
+        {
+            if (_max <= 0) return;
+            Visible = true;
+            _alpha = 255;
+            _hold = 800;
+            if (!_anim.Enabled) _anim.Start();
+            Invalidate();
+        }
+
+        private void OnAnimTick(object? sender, EventArgs e)
+        {
+            if (_hover || _drag)
+            {
+                _hold = 800;
+                _alpha = 255;
+                Invalidate();
+                return;
+            }
+            if (_hold > 0)
+            {
+                _hold -= _anim.Interval;
+                return;
+            }
+            _alpha -= 32;
+            if (_alpha <= 0)
+            {
+                _alpha = 0;
+                _anim.Stop();
+                Visible = false;
+            }
+            Invalidate();
+        }
+
+        private Rectangle ThumbRect()
+        {
+            int pad = Ui.Px(3);
+            int track = Math.Max(1, Height - pad * 2);
+            int wThumb = Math.Max(Ui.Px(3), Width - Ui.Px(4));
+            int total = _max + Math.Max(1, _view);
+            int th = Math.Max(Ui.Px(26), (int)(track * (_view / (float)total)));
+            if (th > track) th = track;
+            int y = pad + (_max <= 0 ? 0 : (int)((track - th) * (_value / (float)_max)));
+            return new Rectangle((Width - wThumb) / 2, y, wThumb, th);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Ui.Bg);
+            if (_max <= 0 || _alpha <= 0) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int baseAlpha = Ui.Dark ? 108 : 82;
+            if (_hover || _drag) baseAlpha = Ui.Dark ? 168 : 132;
+            int a = _alpha * baseAlpha / 255;
+            var color = Color.FromArgb(Math.Clamp(a, 0, 255), Ui.TextSub);
+
+            var th = ThumbRect();
+            using var path = Ui.Rounded(th, Math.Max(2, th.Width / 2));
+            if (path.PointCount > 0)
+            {
+                using var brush = new SolidBrush(color);
+                g.FillPath(brush, path);
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Pulse(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || _max <= 0) return;
+
+            var th = ThumbRect();
+            if (e.Y < th.Top || e.Y > th.Bottom)
+            {
+                // 点空白处：直接把滑块跳到这里
+                int pad = Ui.Px(3);
+                int track = Math.Max(1, Height - pad * 2);
+                float t = (e.Y - pad - th.Height / 2f) / Math.Max(1, track - th.Height);
+                ScrollTo((int)Math.Round(Math.Clamp(t, 0f, 1f) * _max));
+                th = ThumbRect();
+            }
+            _drag = true;
+            _dragOffset = e.Y - th.Top;
+            Capture = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_drag || _max <= 0) return;
+            var th = ThumbRect();
+            int pad = Ui.Px(3);
+            int track = Math.Max(1, Height - pad * 2);
+            int span = Math.Max(1, track - th.Height);
+            float t = (e.Y - _dragOffset - pad) / (float)span;
+            ScrollTo((int)Math.Round(Math.Clamp(t, 0f, 1f) * _max));
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _drag = false;
+            Capture = false;
+            Pulse();
+        }
+
+        private void ScrollTo(int v)
+        {
+            v = Math.Clamp(v, 0, _max);
+            if (v == _value) return;
+            _value = v;
+            Invalidate();
+            Scrolled?.Invoke(v);
+        }
+    }
+
+    /// <summary>底栏提示：永远单行 + 省略号，窄窗口下不会折行堆成两行</summary>
+    internal sealed class HintLabel : Label
+    {
+        internal HintLabel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AutoSize = false;
+            AutoEllipsis = false;
+        }
+
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+        protected override void OnForeColorChanged(EventArgs e) { base.OnForeColorChanged(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            var r = ClientRectangle;
+            r = new Rectangle(r.X + Padding.Left, r.Y,
+                Math.Max(4, r.Width - Padding.Left - Padding.Right), r.Height);
+            TextRenderer.DrawText(g, Text, Font, r, ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
     }
 
@@ -524,6 +1051,18 @@ namespace Work
             }
 
             ActiveControl = ok;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Ui.ApplyTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Ui.ApplyTitleBar(this);
         }
 
         internal static void Info(IWin32Window? owner, string text, string caption = "快捷打开")

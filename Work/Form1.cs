@@ -5,29 +5,20 @@ namespace Work
 {
     public partial class Form1 : Form
     {
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
-
         private AppConfig _cfg;
         private readonly float _scale = Ui.Scale;
         private bool _loading;
 
         private readonly Panel _topBar = new();
         private readonly Panel _header = new();
-        private readonly ComboBox _cbo = new();
+        private readonly ProjectPicker _cbo = new();
         private readonly Label _lblTitle = new();
         private readonly Label _lblSub = new();
-        private readonly Label _lblHint = new();
-        private readonly FlowLayoutPanel _flow = new();
+        private readonly Label _lblHint = new HintLabel();
+        private readonly Panel _viewport = new();
+        private readonly Panel _flow = new();
+        private readonly ThinScrollBar _scroll = new();
+        private int _scrollY;
         private readonly ContextMenuStrip _cardMenu = new();
         private readonly ContextMenuStrip _moreMenu = new();
         private readonly List<Button> _barButtons = new();
@@ -39,7 +30,7 @@ namespace Work
         private readonly Button _btnEdit = Ui.MakeButton("编辑", 58, 24, false);
         private readonly Button _btnSelectAll = Ui.MakeButton("全选", 58, 24, false);
         private readonly Button _btnDeleteSel = Ui.MakeButton("删除所选", 84, 24, false);
-        private readonly Button _btnDone = Ui.MakeButton("完成", 58, 24, true);
+        private readonly Button _btnDone = Ui.MakeButton("取消", 58, 24, true);
         private readonly System.Windows.Forms.Timer _hintTimer = new();
 
         private bool _editMode;
@@ -125,22 +116,16 @@ namespace Work
             };
             _lblBar = lblBar;
 
-            _cbo.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cbo.FlatStyle = FlatStyle.Flat;
             _cbo.Font = new Font("Microsoft YaHei UI", 9.5F);
-            _cbo.IntegralHeight = false;
-            _cbo.DropDownHeight = Px(320);
-            _cbo.BackColor = Ui.BarBtnBg;
-            _cbo.ForeColor = Ui.TextMain;
-            _cbo.SelectedIndexChanged += (_, _) => OnProjectChanged();
+            _cbo.SelectionChanged += (_, _) => OnProjectChanged();
 
-            var btnNew = MakeBarButton("＋ 新建", 88);
+            var btnNew = MakeBarButton("＋ 新建", 84);
             btnNew.Click += (_, _) => NewProject();
-            var btnRename = MakeBarButton("重命名", 74);
+            var btnRename = MakeBarButton("重命名", 70);
             btnRename.Click += (_, _) => RenameProject();
-            var btnDel = MakeBarButton("删除", 62);
+            var btnDel = MakeBarButton("删除", 58);
             btnDel.Click += (_, _) => DeleteProject();
-            var btnMore = MakeBarButton("⋯", 36);
+            var btnMore = MakeBarButton("⋯", 34);
             btnMore.Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold);
             btnMore.Click += (_, _) =>
             {
@@ -155,7 +140,7 @@ namespace Work
             };
 
             // 夜间 / 白天切换，固定放在 ⋯ 左边
-            var btnTheme = MakeBarButton(Ui.Dark ? "白天" : "夜间", 52);
+            var btnTheme = MakeBarButton(Ui.Dark ? "白天" : "夜间", 48);
             _btnTheme = btnTheme;
             btnTheme.Click += (_, _) => SetDarkMode(!Ui.Dark);
             var themeTip = new ToolTip();
@@ -163,43 +148,43 @@ namespace Work
 
             _barButtons.AddRange(new[] { btnNew, btnRename, btnDel, btnTheme, btnMore });
 
-            // 窄窗口时先收掉「项目」标签、再收掉三个项目按钮（⋯ 菜单里都有），保证下拉框不被挤爆
+            // 窄窗口时先收掉「项目」标签、再收掉三个项目按钮（⋯ 菜单里都有），保证项目选择器不被挤爆
             void LayoutTop()
             {
                 int w = _topBar.ClientSize.Width;
                 int h = _topBar.ClientSize.Height;
                 int by = (h - Px(28)) / 2;
 
-                bool showLabel = w >= Px(560);
-                bool showBarButtons = w >= Px(500);
+                bool showLabel = w >= Px(520);
+                bool showBarButtons = w >= Px(470);
                 lblBar.Visible = showLabel;
                 btnNew.Visible = showBarButtons;
                 btnRename.Visible = showBarButtons;
                 btnDel.Visible = showBarButtons;
 
-                int left = Px(18);
+                int left = Px(14);
                 if (showLabel)
                 {
-                    lblBar.SetBounds(left, (h - Px(24)) / 2, Px(38), Px(24));
-                    left += Px(38) + Px(6);
+                    lblBar.SetBounds(left, (h - Px(24)) / 2, Px(34), Px(24));
+                    left += Px(34) + Px(6);
                 }
 
-                int rightEdge = w - Px(18) - Px(36) - Px(6) - Px(52) - Px(12);
-                int fixedAfter = showBarButtons ? Px(88) + Px(6) + Px(74) + Px(6) + Px(62) + Px(12) : 0;
-                int comboW = Math.Min(Px(206), Math.Max(Px(120), rightEdge - left - fixedAfter));
+                int themeLeft = w - Px(14) - Px(34) - Px(6) - Px(48);
+                int rightEdge = themeLeft - Px(10);
+                int fixedAfter = showBarButtons ? Px(84) + Px(6) + Px(70) + Px(6) + Px(58) + Px(10) : 0;
+                int comboW = Math.Min(Px(206), Math.Max(Px(88), rightEdge - left - fixedAfter));
 
-                int ch = _cbo.PreferredHeight;
-                _cbo.SetBounds(left, (h - ch) / 2, comboW, ch);
+                _cbo.SetBounds(left, by, comboW, Px(28));
 
-                int x = left + comboW + Px(12);
+                int x = left + comboW + Px(10);
                 if (showBarButtons)
                 {
-                    btnNew.SetBounds(x, by, Px(88), Px(28)); x += Px(88) + Px(6);
-                    btnRename.SetBounds(x, by, Px(74), Px(28)); x += Px(74) + Px(6);
-                    btnDel.SetBounds(x, by, Px(62), Px(28));
+                    btnNew.SetBounds(x, by, Px(84), Px(28)); x += Px(84) + Px(6);
+                    btnRename.SetBounds(x, by, Px(70), Px(28)); x += Px(70) + Px(6);
+                    btnDel.SetBounds(x, by, Px(58), Px(28));
                 }
-                btnMore.SetBounds(w - Px(18) - Px(36), by, Px(36), Px(28));
-                btnTheme.SetBounds(w - Px(18) - Px(36) - Px(6) - Px(52), by, Px(52), Px(28));
+                btnMore.SetBounds(w - Px(14) - Px(34), by, Px(34), Px(28));
+                btnTheme.SetBounds(themeLeft, by, Px(48), Px(28));
             }
 
             _topBar.Controls.AddRange(new Control[] { lblBar, _cbo, btnNew, btnRename, btnDel, btnTheme, btnMore });
@@ -234,16 +219,23 @@ namespace Work
             _header.Resize += (_, _) => LayoutHeader();
             LayoutHeader();
 
-            _flow.Dock = DockStyle.Fill;
-            _flow.AutoScroll = true;
-            _flow.WrapContents = true;
-            _flow.FlowDirection = FlowDirection.LeftToRight;
+            // 外层视口固定不动，内层 _flow 的高度等于全部卡片高度，靠上下移动实现滚动（原生滚动条太粗糙、也不能变深色）
+            _viewport.Dock = DockStyle.Fill;
+            _viewport.BackColor = Ui.Bg;
+            _viewport.SizeChanged += (_, _) => ApplyCardLayout();
+            _viewport.MouseWheel += OnFlowWheel;
+            _viewport.MouseMove += OnViewportMouseMove;
+
             _flow.BackColor = Ui.Bg;
-            _flow.Padding = new Padding(Px(18), Px(4), Px(8), Px(16));
+            _flow.Location = new Point(0, 0);
+            _flow.MouseWheel += OnFlowWheel;
             _flow.AllowDrop = true;
-            _flow.SizeChanged += (_, _) => ApplyCardLayout();
             _flow.DragEnter += OnFormDragEnter;
             _flow.DragDrop += OnFormDragDrop;
+
+            _scroll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _scroll.Scrolled += v => SetScroll(v);
+            _scroll.SetBounds(0, 0, Px(7), Px(40));
 
             var status = new Panel { Dock = DockStyle.Bottom, Height = Px(34), BackColor = Ui.StatusBg };
             _status = status;
@@ -254,6 +246,7 @@ namespace Work
             };
 
             _btnEdit.ForeColor = Ui.Accent;
+            if (_btnEdit is RoundButton rbEdit0) rbEdit0.AccentText = true;
             _btnEdit.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
             _btnEdit.Size = new Size(Px(62), Px(26));
             _btnSelectAll.Visible = false;
@@ -303,6 +296,9 @@ namespace Work
                 Place(_btnDeleteSel);
                 Place(_btnSelectAll);
                 Place(_btnEdit);
+
+                // 编辑按钮宽度变了，标题要重新算，别被按钮压住
+                LayoutHeader();
             }
 
             _layoutEditButtons = LayoutEditButtons;
@@ -328,7 +324,10 @@ namespace Work
                 UpdateHintText();
             };
 
-            Controls.Add(_flow);
+            _viewport.Controls.Add(_flow);
+            _viewport.Controls.Add(_scroll);
+
+            Controls.Add(_viewport);
             Controls.Add(status);
             Controls.Add(_header);
             Controls.Add(_topBar);
@@ -342,20 +341,45 @@ namespace Work
             int w = _header.ClientSize.Width;
             if (w <= 0) return;
 
-            int th = Px(44);
-            int tw = TextRenderer.MeasureText(_lblTitle.Text, _lblTitle.Font).Width + Px(24);
-            int limit = w - Px(220);
-            if (limit < Px(80)) limit = Px(80);
+            // 右侧「编辑 / 完成」按钮是停靠的独立面板，标题和副标题只在它左边的区域里排版，避免被压住
+            int reserve = _editBar != null && _editBar.Width > 0 ? _editBar.Width : 0;
+            int areaW = Math.Max(Px(120), w - reserve);
+
+            var font = TitleFont(areaW);
+            if (!ReferenceEquals(_lblTitle.Font, font)) _lblTitle.Font = font;
+
+            bool small = !ReferenceEquals(font, _titleFontBig);
+            int th = small ? Px(34) : Px(44);
+            int ty = small ? Px(26) : Px(20);
+
+            int tw = TextRenderer.MeasureText(_lblTitle.Text, font).Width + Px(20);
+
+            // 特别窄时标题左对齐（右侧留给按钮），否则在按钮左边的区域里居中
+            bool leftAlign = areaW < Px(240);
+            int limit = Math.Max(Px(50), areaW - (leftAlign ? Px(24) : Px(32)));
             if (tw > limit) tw = limit;
 
-            _lblTitle.SetBounds(Math.Max(0, (w - tw) / 2), Px(20), tw, th);
-            _lblSub.SetBounds(0, Px(64), w, Px(22));
+            int tx = leftAlign ? Px(16) : Math.Max(0, (areaW - tw) / 2);
+            _lblTitle.SetBounds(tx, ty, tw, th);
+            _lblSub.SetBounds(0, Px(64), areaW, Px(22));
+        }
+
+        private static readonly Font _titleFontBig = new("Microsoft YaHei UI", 26F, FontStyle.Bold);
+        private static readonly Font _titleFontMid = new("Microsoft YaHei UI", 20F, FontStyle.Bold);
+        private static readonly Font _titleFontSmall = new("Microsoft YaHei UI", 15.5F, FontStyle.Bold);
+
+        /// <summary>可用宽度越小标题字号越小，否则窄窗口里标题只剩「测…」</summary>
+        private Font TitleFont(int areaW)
+        {
+            if (areaW >= Px(520)) return _titleFontBig;
+            if (areaW >= Px(300)) return _titleFontMid;
+            return _titleFontSmall;
         }
 
         /// <summary>点标题：切到下一个项目（到末尾回到第一个）</summary>
         private void NextProject()
         {
-            int n = _cbo.Items.Count;
+            int n = _cbo.Count;
             if (n <= 1)
             {
                 ShowHint("当前只有一个项目，点「＋ 新建」可以再加");
@@ -366,35 +390,20 @@ namespace Work
 
         private Button MakeBarButton(string text, int width)
         {
-            var b = new Button
+            var b = new RoundButton(text, Px(width), Px(28), BtnKind.Bar)
             {
-                Text = text,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9F),
-                Size = new Size(Px(width), Px(28)),
-                Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false,
-                TabStop = false
+                Font = new Font("Microsoft YaHei UI", 9F)
             };
             StyleBarButton(b);
             return b;
         }
 
-        private static void StyleBarButton(Button b)
-        {
-            b.UseVisualStyleBackColor = false;
-            b.BackColor = Ui.BarBtnBg;
-            b.ForeColor = Ui.BarBtnFg;
-            b.FlatAppearance.BorderSize = 1;
-            b.FlatAppearance.BorderColor = Ui.BarBtnBorder;
-            b.FlatAppearance.MouseOverBackColor = Ui.BarBtnHover;
-            b.FlatAppearance.MouseDownBackColor = Ui.BarBtnDown;
-        }
+        private static void StyleBarButton(Button b) => Ui.StyleBarButton(b);
 
         private void RestoreWindow()
         {
-            // 最小宽度按“只放得下一列卡片”算：卡片 190 + 间距 12，两列放不下时自然就是 1 列
-            MinimumSize = new Size(Px(420), Px(430));
+            // 最小宽度按“只放得下一列卡片”算，尽量窄：一列 = 左右留白 + 卡片最小宽度
+            MinimumSize = new Size(Px(236), Px(390));
 
             // 配置里存的是逻辑像素（DIP），换缩放比例也能还原成合适的窗口大小
             int w = _cfg.WinWidth > 200 ? _cfg.WinWidth : 1020;
@@ -404,7 +413,7 @@ namespace Work
             int pw = Math.Min(Px(w), wa.Width - Px(40));
             int ph = Math.Min(Px(h), wa.Height - Px(40));
 
-            ClientSize = new Size(Math.Max(Px(420), pw), Math.Max(Px(430), ph));
+            ClientSize = new Size(Math.Max(Px(236), pw), Math.Max(Px(390), ph));
             if (_cfg.WinMaximized) WindowState = FormWindowState.Maximized;
         }
 
@@ -492,15 +501,15 @@ namespace Work
             _header.BackColor = Ui.Bg;
             _status!.BackColor = Ui.StatusBg;
             _editBar!.BackColor = Ui.Bg;
+            _viewport.BackColor = Ui.Bg;
             _flow.BackColor = Ui.Bg;
 
             if (_lblBar != null) _lblBar.ForeColor = Ui.TextSub;
 
-            _cbo.BackColor = Ui.BarBtnBg;
-            _cbo.ForeColor = Ui.TextMain;
+            _cbo.Invalidate();
 
             foreach (var b in _barButtons) StyleBarButton(b);
-            if (_btnTheme != null) _btnTheme.Text = Ui.Dark ? "深色" : "浅色";
+            if (_btnTheme != null) _btnTheme.Text = Ui.Dark ? "白天" : "夜间";
 
             _lblTitle.ForeColor = Ui.TextMain;
             _lblSub.ForeColor = Ui.TextSub;
@@ -508,7 +517,7 @@ namespace Work
 
             // 编辑按钮组
             Ui.StyleButton(_btnEdit, false);
-            _btnEdit.ForeColor = Ui.Accent;
+            if (_btnEdit is RoundButton rbEdit) rbEdit.AccentText = true;
             Ui.StyleButton(_btnSelectAll, false);
             Ui.StyleButton(_btnDone, true);
             Ui.StyleButton(_btnDeleteSel, false);
@@ -521,6 +530,8 @@ namespace Work
                 c.Invalidate();
             }
 
+            _scroll.Invalidate();
+
             // 菜单（主题项已挪到顶栏按钮，这里只需重套一遍配色）
             Ui.StyleMenu(_cardMenu, 9.5f);
             Ui.StyleMenu(_moreMenu, 9.5f);
@@ -532,32 +543,14 @@ namespace Work
             _topBar.Invalidate(true);
             _header.Invalidate(true);
             _status.Invalidate(true);
+            _viewport.Invalidate(true);
             _flow.Invalidate(true);
             Update();
             ApplyTitleBarTheme();
         }
 
         /// <summary>让标题栏跟着主题走（深色主题下不再是刺眼的白色标题栏）</summary>
-        private void ApplyTitleBarTheme()
-        {
-            if (!IsHandleCreated) return;
-            int on = Ui.Dark ? 1 : 0;
-            try
-            {
-                // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE（Win10 2004+），19 是更早版本的编号
-                if (DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)) != 0)
-                    DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
-
-                // 属性改完系统不一定马上重画标题栏：先当成失活刷一次再刷回激活，标题栏才会整块换色
-                SendMessage(Handle, 0x0086, IntPtr.Zero, IntPtr.Zero);      // WM_NCACTIVATE(false)
-                SendMessage(Handle, 0x0086, (IntPtr)1, IntPtr.Zero);        // WM_NCACTIVATE(true)
-                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0100 | 0x0400); // INVALIDATE|FRAME|UPDATENOW
-            }
-            catch
-            {
-                // 老系统上没有这个属性，忽略即可
-            }
-        }
+        private void ApplyTitleBarTheme() => Ui.ApplyTitleBar(this);
 
         // ---------------------------------------------------------------- 批量编辑
 
@@ -587,6 +580,13 @@ namespace Work
             Cursor = Cursors.Default;
         }
 
+        /// <summary>按文字长度自动调按钮宽度，避免「取消全选」「删除所选 (10)」被截断</summary>
+        private void FitButton(Button b)
+        {
+            int w = TextRenderer.MeasureText(b.Text, b.Font).Width + Px(24);
+            b.Width = Math.Max(Px(56), w);
+        }
+
         private void ToggleSelectAll()
         {
             var cards = CardControls();
@@ -613,8 +613,15 @@ namespace Work
         {
             int n = SelectedEntries().Count;
             _btnDeleteSel.Text = n > 0 ? $"删除所选 ({n})" : "删除所选";
+            FitButton(_btnSelectAll);
+            FitButton(_btnDeleteSel);
             _btnDeleteSel.Enabled = n > 0;
             _btnDeleteSel.ForeColor = n > 0 ? Ui.Danger : Ui.TextSub;
+            if (_btnDeleteSel is RoundButton rbDel)
+            {
+                rbDel.TextOverride = n > 0 ? Ui.Danger : Color.Empty;
+                rbDel.Invalidate();
+            }
             _layoutEditButtons?.Invoke();
         }
 
@@ -679,8 +686,6 @@ namespace Work
         private void ReloadProjects(string? select)
         {
             _loading = true;
-            _cbo.Items.Clear();
-            foreach (var p in _cfg.Projects) _cbo.Items.Add(p.Name);
 
             int idx = 0;
             if (!string.IsNullOrEmpty(select))
@@ -688,7 +693,7 @@ namespace Work
                 int i = _cfg.Projects.FindIndex(x => string.Equals(x.Name, select, StringComparison.OrdinalIgnoreCase));
                 if (i >= 0) idx = i;
             }
-            if (_cbo.Items.Count > 0) _cbo.SelectedIndex = Math.Min(idx, _cbo.Items.Count - 1);
+            _cbo.SetItems(_cfg.Projects.Select(x => x.Name), idx);
             _loading = false;
 
             RenderProject();
@@ -721,6 +726,9 @@ namespace Work
                 _lblSub.Text = string.Empty;
                 LayoutHeader();
                 _flow.ResumeLayout();
+                _scrollY = 0;
+                _flow.Top = 0;
+                _scroll.SetRange(0, 0);
                 return;
             }
 
@@ -802,6 +810,7 @@ namespace Work
                 card.AllowDrop = true;
                 card.DragEnter += OnFormDragEnter;
                 card.DragDrop += OnFormDragDrop;
+                card.MouseWheel += OnFlowWheel;
 
                 _flow.Controls.Add(card);
             }
@@ -809,20 +818,22 @@ namespace Work
             var add = new AddCardControl
             {
                 Radius = Px(10),
-                Size = new Size(Px(238), Px(74)),
-                Margin = new Padding(0, 0, Px(12), Px(12))
+                Size = new Size(Px(238), Px(74))
             };
             add.MouseUp += (_, e) =>
             {
                 if (e.Button == MouseButtons.Left && !_editMode) AddEntry();
             };
+            add.MouseWheel += OnFlowWheel;
             _flow.Controls.Add(add);
 
+            _scrollY = 0;
+            _flow.Top = 0;
             _flow.ResumeLayout();
             ApplyCardLayout();
         }
 
-        /// <summary>按面板可用宽度自动决定每行几张卡，把整行铺满</summary>
+        /// <summary>按视口宽度自动决定每行几张卡，把整行铺满，并算出内容总高给自绘滚动条用</summary>
         private void ApplyCardLayout()
         {
             if (_layingOut) return;
@@ -831,39 +842,78 @@ namespace Work
             _layingOut = true;
             try
             {
-                int gap = Px(12);
-                int avail = _flow.ClientSize.Width - _flow.Padding.Horizontal;
-                if (_flow.VerticalScroll.Visible) avail -= SystemInformation.VerticalScrollBarWidth;
+                int vw = _viewport.ClientSize.Width;
+                int vh = _viewport.ClientSize.Height;
+                if (vw <= 0 || vh <= 0) return;
 
-                int minW = Px(190);
-                int maxW = Px(340);
-                if (avail < minW + gap) avail = minW + gap;
+                int padL = Px(16), padT = Px(6), padB = Px(16), gap = Px(10), gutter = Px(12);
+                int usable = Math.Max(Px(100), vw - padL - gutter);
+                int minW = Px(150);
+                int maxW = Px(330);
 
-                // 每张卡右侧都带 gap 外边距，所以按 cols*(w+gap) <= avail 反算
-                int cols = Math.Max(1, avail / (minW + gap));
-                int w = avail / cols - gap;
-                // 单列时铺满整行（窄窗口下卡片不会右边空一截），多列时限制最大宽度
+                // cols*(w+gap) <= usable  =>  反算列数后再均分宽度
+                int cols = Math.Max(1, (usable + gap) / (minW + gap));
+                int w = (usable - (cols - 1) * gap) / cols;
                 if (cols > 1 && w > maxW) w = maxW;
                 if (w < minW) w = minW;
 
                 int h = Px(74);
-                foreach (Control c in _flow.Controls)
+                int n = _flow.Controls.Count;
+                int rows = (n + cols - 1) / cols;
+                int contentH = padT + rows * (h + gap) - gap + padB;
+                int listH = Math.Max(vh, contentH);
+
+                _flow.SetBounds(0, _flow.Top, vw, listH);
+                for (int i = 0; i < n; i++)
                 {
-                    var m = c.Margin;
-                    if (m.Right != gap)
-                    {
-                        c.Margin = new Padding(0, 0, gap, gap);
-                    }
-                    if (c.Width != w || c.Height != h)
-                    {
-                        c.Size = new Size(w, h);
-                    }
+                    var c = _flow.Controls[i];
+                    int x = padL + (i % cols) * (w + gap);
+                    int y = padT + (i / cols) * (h + gap);
+                    if (c.Left != x || c.Top != y || c.Width != w || c.Height != h)
+                        c.SetBounds(x, y, w, h);
                 }
+
+                int maxScroll = Math.Max(0, contentH - vh);
+                _scroll.SetBounds(vw - Px(9), 0, Px(7), vh);
+                _scroll.SetRange(vh, maxScroll);
+                _scroll.BringToFront();
+
+                _scrollY = Math.Clamp(_scrollY, 0, maxScroll);
+                _flow.Top = -_scrollY;
+                _scroll.SetValue(_scrollY);
             }
             finally
             {
                 _layingOut = false;
             }
+        }
+
+        /// <summary>滚动到指定位置（超出范围会被夹住）</summary>
+        private void SetScroll(int y)
+        {
+            if (_layingOut) return;
+            int max = Math.Max(0, _flow.Height - _viewport.ClientSize.Height);
+            y = Math.Clamp(y, 0, max);
+            _flow.Top = -y;
+            bool moved = y != _scrollY;
+            _scrollY = y;
+            _scroll.SetValue(y);
+            if (moved) _scroll.Pulse();
+        }
+
+        private void OnFlowWheel(object? sender, MouseEventArgs e)
+        {
+            if (e.Delta == 0) return;
+            int max = Math.Max(0, _flow.Height - _viewport.ClientSize.Height);
+            if (max <= 0) return;
+            SetScroll(_scrollY - Math.Sign(e.Delta) * Px(64));
+        }
+
+        /// <summary>鼠标靠到右边缘时把滚动条亮出来，不用一直占着画面</summary>
+        private void OnViewportMouseMove(object? sender, MouseEventArgs e)
+        {
+            if (e.X < _viewport.ClientSize.Width - Px(22)) return;
+            _scroll.Pulse();
         }
 
         /// <summary>拖动过程中实时把卡片挪到光标所在位置（不重建控件，避免丢失鼠标捕获）</summary>
@@ -886,7 +936,8 @@ namespace Work
 
             if (_flow.Controls.GetChildIndex(card) == idx) return;
             _flow.Controls.SetChildIndex(card, idx);
-            _flow.PerformLayout();
+            // 卡片是手工定位的，换完顺序要重排一次位置
+            ApplyCardLayout();
         }
 
         /// <summary>拖动结束后把界面顺序写回数据并保存</summary>

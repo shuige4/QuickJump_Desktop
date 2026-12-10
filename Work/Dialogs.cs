@@ -110,6 +110,18 @@ namespace Work
             };
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Ui.ApplyTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Ui.ApplyTitleBar(this);
+        }
+
         /// <summary>弹出文件夹选择框，把选中的目录填进路径</summary>
         private void PickFolder()
         {
@@ -261,6 +273,18 @@ namespace Work
             CancelButton = cancel;
             ActiveControl = _txt.Box;
             _txt.Box.SelectAll();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Ui.ApplyTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Ui.ApplyTitleBar(this);
         }
 
         internal static string? Show(IWin32Window owner, string caption, string label, string value)
