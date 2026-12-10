@@ -24,7 +24,7 @@ namespace Work
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            BackColor = Color.White;
+            BackColor = Ui.CardBg;
             Font = new Font("Microsoft YaHei UI", 9F);
             Icon = Ui.AppIcon;
             AutoScaleMode = AutoScaleMode.None;
@@ -224,7 +224,7 @@ namespace Work
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            BackColor = Color.White;
+            BackColor = Ui.CardBg;
             Font = new Font("Microsoft YaHei UI", 9F);
             Icon = Ui.AppIcon;
             AutoScaleMode = AutoScaleMode.None;

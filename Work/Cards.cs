@@ -33,15 +33,159 @@ namespace Work
         }
 
         internal static int Px(int v) => (int)Math.Round(v * Scale);
-        internal static readonly Color Accent = Color.FromArgb(47, 111, 237);
-        internal static readonly Color Bg = Color.FromArgb(245, 247, 250);
-        internal static readonly Color Border = Color.FromArgb(226, 232, 240);
-        internal static readonly Color Hover = Color.FromArgb(247, 250, 255);
-        internal static readonly Color TextMain = Color.FromArgb(26, 38, 58);
-        internal static readonly Color TextSub = Color.FromArgb(141, 151, 169);
-        internal static readonly Color TextLabel = Color.FromArgb(90, 100, 118);
-        internal static readonly Color Danger = Color.FromArgb(217, 45, 32);
-        internal static readonly Color PanelLine = Color.FromArgb(228, 233, 241);
+
+        // ---------------------------------------------------------------- 主题
+        // 浅色 / 夜间两套配色。所有自绘控件都从这里取色，切换主题后重绘即可。
+
+        internal static bool Dark { get; private set; }
+
+        internal static Color Accent { get; private set; } = Color.FromArgb(47, 111, 237);
+        internal static Color AccentHover { get; private set; } = Color.FromArgb(38, 98, 216);
+        internal static Color AccentDown { get; private set; } = Color.FromArgb(32, 88, 200);
+        internal static Color Bg { get; private set; } = Color.FromArgb(245, 247, 250);
+        internal static Color Border { get; private set; } = Color.FromArgb(226, 232, 240);
+        internal static Color Hover { get; private set; } = Color.FromArgb(247, 250, 255);
+        internal static Color TextMain { get; private set; } = Color.FromArgb(26, 38, 58);
+        internal static Color TextSub { get; private set; } = Color.FromArgb(141, 151, 169);
+        internal static Color TextLabel { get; private set; } = Color.FromArgb(90, 100, 118);
+        internal static Color TextBody { get; private set; } = Color.FromArgb(72, 84, 104);
+        internal static Color Danger { get; private set; } = Color.FromArgb(217, 45, 32);
+        internal static Color PanelLine { get; private set; } = Color.FromArgb(228, 233, 241);
+
+        /// <summary>顶栏底色</summary>
+        internal static Color BarBg { get; private set; } = Color.FromArgb(249, 251, 254);
+        /// <summary>底部提示条底色</summary>
+        internal static Color StatusBg { get; private set; } = Color.FromArgb(252, 253, 255);
+        /// <summary>卡片 / 弹窗 / 输入框底色</summary>
+        internal static Color CardBg { get; private set; } = Color.White;
+        internal static Color HintFg { get; private set; } = Color.FromArgb(150, 160, 178);
+
+        /// <summary>顶栏小按钮</summary>
+        internal static Color BarBtnBg { get; private set; } = Color.FromArgb(240, 244, 251);
+        internal static Color BarBtnFg { get; private set; } = Color.FromArgb(62, 76, 98);
+        internal static Color BarBtnBorder { get; private set; } = Color.FromArgb(223, 230, 240);
+        internal static Color BarBtnHover { get; private set; } = Color.FromArgb(230, 239, 253);
+        internal static Color BarBtnDown { get; private set; } = Color.FromArgb(218, 231, 252);
+
+        /// <summary>描边按钮（次要按钮）</summary>
+        internal static Color SecondBg { get; private set; } = Color.White;
+        internal static Color SecondFg { get; private set; } = Color.FromArgb(70, 82, 102);
+        internal static Color SecondBorder { get; private set; } = Color.FromArgb(216, 224, 236);
+        internal static Color SecondHover { get; private set; } = Color.FromArgb(244, 247, 252);
+        internal static Color SecondDown { get; private set; } = Color.FromArgb(235, 241, 250);
+
+        /// <summary>输入框描边</summary>
+        internal static Color FieldBorder { get; private set; } = Color.FromArgb(214, 221, 232);
+        /// <summary>虚线“新增入口”卡片</summary>
+        internal static Color AddCardBorder { get; private set; } = Color.FromArgb(196, 206, 220);
+        internal static Color AddCardHover { get; private set; } = Color.FromArgb(240, 246, 255);
+
+        /// <summary>右键菜单：悬停底色 / 选中描边</summary>
+        internal static Color MenuHover { get; private set; } = Color.FromArgb(237, 243, 255);
+        internal static Color MenuHoverBorder { get; private set; } = Color.FromArgb(214, 228, 252);
+        internal static Color MenuPressed { get; private set; } = Color.FromArgb(230, 240, 255);
+        internal static Color MenuCheck { get; private set; } = Color.FromArgb(224, 236, 255);
+
+        /// <summary>切换夜间 / 浅色主题</summary>
+        internal static void SetDark(bool dark)
+        {
+            Dark = dark;
+            if (dark)
+            {
+                Accent = Color.FromArgb(88, 143, 255);
+                AccentHover = Color.FromArgb(108, 158, 255);
+                AccentDown = Color.FromArgb(70, 126, 240);
+                Bg = Color.FromArgb(22, 25, 31);
+                Border = Color.FromArgb(52, 58, 68);
+                Hover = Color.FromArgb(38, 44, 53);
+                TextMain = Color.FromArgb(232, 236, 244);
+                TextSub = Color.FromArgb(139, 149, 165);
+                TextLabel = Color.FromArgb(168, 178, 194);
+                TextBody = Color.FromArgb(185, 194, 208);
+                Danger = Color.FromArgb(249, 112, 102);
+                PanelLine = Color.FromArgb(42, 48, 58);
+
+                BarBg = Color.FromArgb(28, 32, 39);
+                StatusBg = Color.FromArgb(26, 30, 36);
+                CardBg = Color.FromArgb(34, 39, 47);
+                HintFg = Color.FromArgb(124, 134, 150);
+
+                BarBtnBg = Color.FromArgb(40, 46, 55);
+                BarBtnFg = Color.FromArgb(199, 208, 222);
+                BarBtnBorder = Color.FromArgb(56, 63, 74);
+                BarBtnHover = Color.FromArgb(50, 58, 70);
+                BarBtnDown = Color.FromArgb(58, 67, 80);
+
+                SecondBg = Color.FromArgb(40, 46, 55);
+                SecondFg = Color.FromArgb(199, 208, 222);
+                SecondBorder = Color.FromArgb(58, 65, 77);
+                SecondHover = Color.FromArgb(48, 55, 66);
+                SecondDown = Color.FromArgb(56, 64, 77);
+
+                FieldBorder = Color.FromArgb(60, 68, 80);
+                AddCardBorder = Color.FromArgb(66, 74, 88);
+                AddCardHover = Color.FromArgb(36, 44, 55);
+
+                MenuHover = Color.FromArgb(44, 54, 70);
+                MenuHoverBorder = Color.FromArgb(62, 78, 104);
+                MenuPressed = Color.FromArgb(52, 64, 82);
+                MenuCheck = Color.FromArgb(60, 76, 100);
+            }
+            else
+            {
+                Accent = Color.FromArgb(47, 111, 237);
+                AccentHover = Color.FromArgb(38, 98, 216);
+                AccentDown = Color.FromArgb(32, 88, 200);
+                Bg = Color.FromArgb(245, 247, 250);
+                Border = Color.FromArgb(226, 232, 240);
+                Hover = Color.FromArgb(247, 250, 255);
+                TextMain = Color.FromArgb(26, 38, 58);
+                TextSub = Color.FromArgb(141, 151, 169);
+                TextLabel = Color.FromArgb(90, 100, 118);
+                TextBody = Color.FromArgb(72, 84, 104);
+                Danger = Color.FromArgb(217, 45, 32);
+                PanelLine = Color.FromArgb(228, 233, 241);
+
+                BarBg = Color.FromArgb(249, 251, 254);
+                StatusBg = Color.FromArgb(252, 253, 255);
+                CardBg = Color.White;
+                HintFg = Color.FromArgb(150, 160, 178);
+
+                BarBtnBg = Color.FromArgb(240, 244, 251);
+                BarBtnFg = Color.FromArgb(62, 76, 98);
+                BarBtnBorder = Color.FromArgb(223, 230, 240);
+                BarBtnHover = Color.FromArgb(230, 239, 253);
+                BarBtnDown = Color.FromArgb(218, 231, 252);
+
+                SecondBg = Color.White;
+                SecondFg = Color.FromArgb(70, 82, 102);
+                SecondBorder = Color.FromArgb(216, 224, 236);
+                SecondHover = Color.FromArgb(244, 247, 252);
+                SecondDown = Color.FromArgb(235, 241, 250);
+
+                FieldBorder = Color.FromArgb(214, 221, 232);
+                AddCardBorder = Color.FromArgb(196, 206, 220);
+                AddCardHover = Color.FromArgb(240, 246, 255);
+
+                MenuHover = Color.FromArgb(237, 243, 255);
+                MenuHoverBorder = Color.FromArgb(214, 228, 252);
+                MenuPressed = Color.FromArgb(230, 240, 255);
+                MenuCheck = Color.FromArgb(224, 236, 255);
+            }
+        }
+
+        /// <summary>有颜色标记的卡片底色：把标记色往底色里兑，深浅主题都适配</summary>
+        internal static Color Tint(Color accent, float amount) => Blend(accent, CardBg, amount);
+
+        internal static Color Blend(Color a, Color b, float t)
+        {
+            t = Math.Clamp(t, 0f, 1f);
+            return Color.FromArgb(
+                (int)Math.Round(a.A + (b.A - a.A) * t),
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
+        }
 
         private static readonly Font UiFont = new("Microsoft YaHei UI", 9F);
 
@@ -79,7 +223,7 @@ namespace Work
             menu.Renderer = ToolStripManager.Renderer;
             menu.ShowImageMargin = false;
             menu.ShowCheckMargin = false;
-            menu.BackColor = Color.White;
+            menu.BackColor = CardBg;
             menu.ForeColor = TextMain;
             menu.Font = font;
             menu.Padding = new Padding(0, Px(4), 0, Px(4));
@@ -88,6 +232,8 @@ namespace Work
             // 菜单项在建好后改父级 Font 不会自动继承，必须逐项显式设置；子菜单同理
             void StyleItem(ToolStripMenuItem mi)
             {
+                // 「颜色标记」这类自带语义色的项保留自己的颜色（Tag="color"），其余一律跟随主题文字色
+                if ((mi.Tag as string) != "color") mi.ForeColor = TextMain;
                 mi.Font = font;
                 mi.Padding = new Padding(Px(6), Px(2), Px(6), Px(3));
                 mi.DropDown.Renderer = ToolStripManager.Renderer;
@@ -97,7 +243,7 @@ namespace Work
                     dm.ShowImageMargin = false;
                     dm.ShowCheckMargin = false;
                 }
-                mi.DropDown.BackColor = Color.White;
+                mi.DropDown.BackColor = CardBg;
                 mi.DropDown.Padding = new Padding(0, Px(4), 0, Px(4));
                 foreach (ToolStripItem sub in mi.DropDownItems)
                 {
@@ -107,7 +253,10 @@ namespace Work
 
             foreach (ToolStripItem item in menu.Items)
             {
-                if (item is ToolStripMenuItem mi) StyleItem(mi);
+                if (item is ToolStripMenuItem mi)
+                {
+                    StyleItem(mi);
+                }
                 else if (item is ToolStripSeparator sep) sep.Padding = new Padding(0);
             }
         }
@@ -127,7 +276,7 @@ namespace Work
             }
         }
 
-        /// <summary>统一风格的普通按钮：primary = 蓝底白字，secondary = 白底描边</summary>
+        /// <summary>统一风格的普通按钮：primary = 主色底白字，secondary = 描边按钮</summary>
         internal static Button MakeButton(string text, int width, int height, bool primary)
         {
             var b = new Button
@@ -137,24 +286,33 @@ namespace Work
                 Size = new Size(Px(width), Px(height)),
                 Font = new Font("Microsoft YaHei UI", 9.5F, primary ? FontStyle.Bold : FontStyle.Regular),
                 Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false,
-                BackColor = primary ? Accent : Color.White,
-                ForeColor = primary ? Color.White : Color.FromArgb(70, 82, 102)
+                UseVisualStyleBackColor = false
             };
+            StyleButton(b, primary);
+            return b;
+        }
+
+        /// <summary>按当前主题刷新按钮配色（切换夜间模式后调用）</summary>
+        internal static void StyleButton(Button b, bool primary)
+        {
+            b.UseVisualStyleBackColor = false;
             if (primary)
             {
+                b.BackColor = Accent;
+                b.ForeColor = Color.White;
                 b.FlatAppearance.BorderSize = 0;
-                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(38, 98, 216);
-                b.FlatAppearance.MouseDownBackColor = Color.FromArgb(32, 88, 200);
+                b.FlatAppearance.MouseOverBackColor = AccentHover;
+                b.FlatAppearance.MouseDownBackColor = AccentDown;
             }
             else
             {
+                b.BackColor = SecondBg;
+                b.ForeColor = SecondFg;
                 b.FlatAppearance.BorderSize = 1;
-                b.FlatAppearance.BorderColor = Color.FromArgb(216, 224, 236);
-                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(244, 247, 252);
-                b.FlatAppearance.MouseDownBackColor = Color.FromArgb(235, 241, 250);
+                b.FlatAppearance.BorderColor = SecondBorder;
+                b.FlatAppearance.MouseOverBackColor = SecondHover;
+                b.FlatAppearance.MouseDownBackColor = SecondDown;
             }
-            return b;
         }
 
         internal static GraphicsPath Rounded(Rectangle r, int radius)
@@ -173,25 +331,25 @@ namespace Work
         }
     }
 
-    /// <summary>右键菜单配色，和主界面同一套（白底 / 蓝色悬停 / 浅灰描边）</summary>
+    /// <summary>右键菜单配色，和主界面同一套（卡片底 / 主色悬停 / 细描边）</summary>
     internal sealed class FlatColorTable : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground => Color.White;
-        public override Color ImageMarginGradientBegin => Color.White;
-        public override Color ImageMarginGradientMiddle => Color.White;
-        public override Color ImageMarginGradientEnd => Color.White;
+        public override Color ToolStripDropDownBackground => Ui.CardBg;
+        public override Color ImageMarginGradientBegin => Ui.CardBg;
+        public override Color ImageMarginGradientMiddle => Ui.CardBg;
+        public override Color ImageMarginGradientEnd => Ui.CardBg;
         public override Color MenuBorder => Ui.PanelLine;
-        public override Color MenuItemBorder => Color.FromArgb(214, 228, 252);
-        public override Color MenuItemSelected => Color.FromArgb(237, 243, 255);
-        public override Color MenuItemSelectedGradientBegin => Color.FromArgb(237, 243, 255);
-        public override Color MenuItemSelectedGradientEnd => Color.FromArgb(237, 243, 255);
-        public override Color MenuItemPressedGradientBegin => Color.FromArgb(230, 240, 255);
-        public override Color MenuItemPressedGradientEnd => Color.FromArgb(230, 240, 255);
-        public override Color SeparatorDark => Color.FromArgb(238, 241, 246);
-        public override Color SeparatorLight => Color.White;
-        public override Color CheckBackground => Color.FromArgb(237, 243, 255);
-        public override Color CheckSelectedBackground => Color.FromArgb(224, 236, 255);
-        public override Color CheckPressedBackground => Color.FromArgb(224, 236, 255);
+        public override Color MenuItemBorder => Ui.MenuHoverBorder;
+        public override Color MenuItemSelected => Ui.MenuHover;
+        public override Color MenuItemSelectedGradientBegin => Ui.MenuHover;
+        public override Color MenuItemSelectedGradientEnd => Ui.MenuHover;
+        public override Color MenuItemPressedGradientBegin => Ui.MenuPressed;
+        public override Color MenuItemPressedGradientEnd => Ui.MenuPressed;
+        public override Color SeparatorDark => Ui.PanelLine;
+        public override Color SeparatorLight => Ui.CardBg;
+        public override Color CheckBackground => Ui.MenuHover;
+        public override Color CheckSelectedBackground => Ui.MenuCheck;
+        public override Color CheckPressedBackground => Ui.MenuCheck;
     }
 
     internal sealed class FlatMenuRenderer : ToolStripProfessionalRenderer
@@ -203,21 +361,40 @@ namespace Work
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            // 悬停时把文字压成主色，避免“蓝色文字压在蓝底上”看不清
-            if (e.Item.Selected && e.Item.ForeColor != Color.Empty && e.Item.ForeColor != Ui.TextMain)
+            // 悬停时把文字换成能看清的对比色，避免“彩色文字压在蓝底/深底上”看不清
+            var c = e.Item.ForeColor;
+            if (!e.Item.Enabled)
             {
-                var c = e.Item.ForeColor;
-                bool lightColor = c.GetBrightness() > 0.72f;
-                if (lightColor)
+                e.TextColor = Ui.TextSub;
+                base.OnRenderItemText(e);
+                return;
+            }
+
+            bool special = c != Color.Empty && c != Ui.TextMain;
+            if (special)
+            {
+                float b = c.GetBrightness();
+                if (e.Item.Selected)
                 {
-                    e.TextColor = Ui.TextMain;
-                    base.OnRenderItemText(e);
-                    return;
+                    // 悬停：底色是主色系，浅色文字压深、深色文字提亮
+                    e.TextColor = b > 0.72f
+                        ? Ui.TextMain
+                        : (Ui.Dark ? Lighten(c, 70) : Darken(c, 40));
                 }
-                e.TextColor = Color.FromArgb(Math.Max(0, c.R - 40), Math.Max(0, c.G - 40), Math.Max(0, c.B - 40));
+                else if (Ui.Dark && b < 0.62f)
+                {
+                    // 夜间：深色语义色（比如深蓝的「蓝」标记）直接提亮，否则压在深底上看不见
+                    e.TextColor = Lighten(c, 85);
+                }
             }
             base.OnRenderItemText(e);
         }
+
+        private static Color Lighten(Color c, int delta) => Color.FromArgb(
+            c.A, Math.Min(255, c.R + delta), Math.Min(255, c.G + delta), Math.Min(255, c.B + delta));
+
+        private static Color Darken(Color c, int delta) => Color.FromArgb(
+            c.A, Math.Max(0, c.R - delta), Math.Max(0, c.G - delta), Math.Max(0, c.B - delta));
     }
 
     /// <summary>带圆角描边的输入框：TextBox 无边框，边框由外层绘制，聚焦时变蓝</summary>
@@ -229,14 +406,14 @@ namespace Work
 
         internal FieldBox(int width, string text, float fontSize = 10f)
         {
-            BackColor = Color.White;
+            BackColor = Ui.CardBg;
             Size = new Size(width, Ui.Px(34));
 
             Box = new TextBox
             {
                 BorderStyle = BorderStyle.None,
                 Font = new Font("Microsoft YaHei UI", fontSize),
-                BackColor = Color.White,
+                BackColor = Ui.CardBg,
                 ForeColor = Ui.TextMain,
                 Text = text
             };
@@ -262,7 +439,7 @@ namespace Work
             using var path = Ui.Rounded(r, Ui.Px(7));
             if (path.PointCount > 0)
             {
-                using var pen = new Pen(_focus ? Ui.Accent : Color.FromArgb(214, 221, 232), _focus ? 1.4f : 1f);
+                using var pen = new Pen(_focus ? Ui.Accent : Ui.FieldBorder, _focus ? 1.4f : 1f);
                 e.Graphics.DrawPath(pen, path);
             }
         }
@@ -287,7 +464,7 @@ namespace Work
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            BackColor = Color.White;
+            BackColor = Ui.CardBg;
             Font = new Font("Microsoft YaHei UI", 9F);
             Icon = Ui.AppIcon;
             AutoScaleMode = AutoScaleMode.None;
@@ -314,7 +491,7 @@ namespace Work
                 Text = text,
                 AutoSize = false,
                 Font = bodyFont,
-                ForeColor = Color.FromArgb(72, 84, 104),
+                ForeColor = Ui.TextBody,
                 TextAlign = ContentAlignment.TopLeft
             };
             body.SetBounds(Px(22), title.Bottom + Px(10), bodyW, bodyH);
@@ -466,14 +643,14 @@ namespace Work
 
             if (_selected)
             {
-                fillColor = Blend(Ui.Accent, Color.White, 0.88f);
+                fillColor = Ui.Tint(Ui.Accent, 0.88f);
                 borderColor = Ui.Accent;
                 borderWidth = 2f;
             }
             else
             {
-                fillColor = _hover ? Ui.Hover : (hasColor ? Blend(_accent, Color.White, 0.90f) : Color.White);
-                borderColor = _hover ? Ui.Accent : (hasColor ? Blend(_accent, Color.White, 0.45f) : Ui.Border);
+                fillColor = _hover ? Ui.Hover : (hasColor ? Ui.Tint(_accent, 0.90f) : Ui.CardBg);
+                borderColor = _hover ? Ui.Accent : (hasColor ? Ui.Tint(_accent, 0.45f) : Ui.Border);
                 borderWidth = _hover ? 1.6f : 1.1f;
             }
 
@@ -571,10 +748,10 @@ namespace Work
                 {
                     if (_hover)
                     {
-                        using var fill = new SolidBrush(Color.FromArgb(240, 246, 255));
+                        using var fill = new SolidBrush(Ui.AddCardHover);
                         g.FillPath(fill, path);
                     }
-                    using var pen = new Pen(_hover ? Ui.Accent : Color.FromArgb(196, 206, 220), 1.2f)
+                    using var pen = new Pen(_hover ? Ui.Accent : Ui.AddCardBorder, 1.2f)
                     {
                         DashStyle = DashStyle.Dash,
                         DashPattern = new[] { 4f, 3f }

@@ -1,9 +1,22 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Work
 {
     public partial class Form1 : Form
     {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+
         private AppConfig _cfg;
         private readonly float _scale = Ui.Scale;
         private bool _loading;
@@ -17,6 +30,11 @@ namespace Work
         private readonly FlowLayoutPanel _flow = new();
         private readonly ContextMenuStrip _cardMenu = new();
         private readonly ContextMenuStrip _moreMenu = new();
+        private readonly List<Button> _barButtons = new();
+        private Label? _lblBar;
+        private Button? _btnTheme;
+        private Panel? _status;
+        private Panel? _editBar;
 
         private readonly Button _btnEdit = Ui.MakeButton("编辑", 58, 24, false);
         private readonly Button _btnSelectAll = Ui.MakeButton("全选", 58, 24, false);
@@ -39,14 +57,17 @@ namespace Work
         public Form1()
         {
             _cfg = Store.Load();
+            Ui.SetDark(_cfg.Dark);
             InitializeComponent();
 
             Icon = Ui.AppIcon;
             KeyPreview = true;
+            BackColor = Ui.Bg;
 
             BuildUi();
             BuildMenus();
             RestoreWindow();
+            ApplyTitleBarTheme();
 
             AllowDrop = true;
             DragEnter += OnFormDragEnter;
@@ -57,6 +78,18 @@ namespace Work
         }
 
         private int Px(int v) => (int)Math.Round(v * _scale);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyTitleBarTheme();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ApplyTitleBarTheme();
+        }
 
         private Project? Current
         {
@@ -75,10 +108,10 @@ namespace Work
 
             _topBar.Dock = DockStyle.Top;
             _topBar.Height = Px(50);
-            _topBar.BackColor = Color.FromArgb(249, 251, 254);
+            _topBar.BackColor = Ui.BarBg;
             _topBar.Paint += (_, e) =>
             {
-                using var pen = new Pen(Color.FromArgb(228, 233, 241));
+                using var pen = new Pen(Ui.PanelLine);
                 e.Graphics.DrawLine(pen, 0, _topBar.Height - 1, _topBar.Width, _topBar.Height - 1);
             };
 
@@ -87,15 +120,18 @@ namespace Work
                 Text = "项目",
                 AutoSize = false,
                 TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(122, 134, 154),
+                ForeColor = Ui.TextSub,
                 Font = new Font("Microsoft YaHei UI", 9F)
             };
+            _lblBar = lblBar;
 
             _cbo.DropDownStyle = ComboBoxStyle.DropDownList;
             _cbo.FlatStyle = FlatStyle.Flat;
             _cbo.Font = new Font("Microsoft YaHei UI", 9.5F);
             _cbo.IntegralHeight = false;
             _cbo.DropDownHeight = Px(320);
+            _cbo.BackColor = Ui.BarBtnBg;
+            _cbo.ForeColor = Ui.TextMain;
             _cbo.SelectedIndexChanged += (_, _) => OnProjectChanged();
 
             var btnNew = MakeBarButton("＋ 新建", 88);
@@ -118,23 +154,55 @@ namespace Work
                 _moreMenu.Show(btnMore, new Point(0, btnMore.Height + Px(4)));
             };
 
+            // 夜间 / 白天切换，固定放在 ⋯ 左边
+            var btnTheme = MakeBarButton(Ui.Dark ? "白天" : "夜间", 52);
+            _btnTheme = btnTheme;
+            btnTheme.Click += (_, _) => SetDarkMode(!Ui.Dark);
+            var themeTip = new ToolTip();
+            themeTip.SetToolTip(btnTheme, "切换夜间 / 浅色模式");
+
+            _barButtons.AddRange(new[] { btnNew, btnRename, btnDel, btnTheme, btnMore });
+
+            // 窄窗口时先收掉「项目」标签、再收掉三个项目按钮（⋯ 菜单里都有），保证下拉框不被挤爆
             void LayoutTop()
             {
+                int w = _topBar.ClientSize.Width;
                 int h = _topBar.ClientSize.Height;
-                lblBar.SetBounds(Px(18), (h - Px(24)) / 2, Px(38), Px(24));
+                int by = (h - Px(28)) / 2;
+
+                bool showLabel = w >= Px(560);
+                bool showBarButtons = w >= Px(500);
+                lblBar.Visible = showLabel;
+                btnNew.Visible = showBarButtons;
+                btnRename.Visible = showBarButtons;
+                btnDel.Visible = showBarButtons;
+
+                int left = Px(18);
+                if (showLabel)
+                {
+                    lblBar.SetBounds(left, (h - Px(24)) / 2, Px(38), Px(24));
+                    left += Px(38) + Px(6);
+                }
+
+                int rightEdge = w - Px(18) - Px(36) - Px(6) - Px(52) - Px(12);
+                int fixedAfter = showBarButtons ? Px(88) + Px(6) + Px(74) + Px(6) + Px(62) + Px(12) : 0;
+                int comboW = Math.Min(Px(206), Math.Max(Px(120), rightEdge - left - fixedAfter));
 
                 int ch = _cbo.PreferredHeight;
-                _cbo.SetBounds(Px(56), (h - ch) / 2, Px(206), ch);
+                _cbo.SetBounds(left, (h - ch) / 2, comboW, ch);
 
-                int by = (h - Px(28)) / 2;
-                int x = Px(56) + Px(206) + Px(12);
-                btnNew.SetBounds(x, by, Px(88), Px(28)); x += Px(88) + Px(6);
-                btnRename.SetBounds(x, by, Px(74), Px(28)); x += Px(74) + Px(6);
-                btnDel.SetBounds(x, by, Px(62), Px(28));
-                btnMore.SetBounds(_topBar.ClientSize.Width - Px(18) - Px(36), by, Px(36), Px(28));
+                int x = left + comboW + Px(12);
+                if (showBarButtons)
+                {
+                    btnNew.SetBounds(x, by, Px(88), Px(28)); x += Px(88) + Px(6);
+                    btnRename.SetBounds(x, by, Px(74), Px(28)); x += Px(74) + Px(6);
+                    btnDel.SetBounds(x, by, Px(62), Px(28));
+                }
+                btnMore.SetBounds(w - Px(18) - Px(36), by, Px(36), Px(28));
+                btnTheme.SetBounds(w - Px(18) - Px(36) - Px(6) - Px(52), by, Px(52), Px(28));
             }
 
-            _topBar.Controls.AddRange(new Control[] { lblBar, _cbo, btnNew, btnRename, btnDel, btnMore });
+            _topBar.Controls.AddRange(new Control[] { lblBar, _cbo, btnNew, btnRename, btnDel, btnTheme, btnMore });
             _topBar.Resize += (_, _) => LayoutTop();
             LayoutTop();
 
@@ -157,6 +225,7 @@ namespace Work
             titleTip.SetToolTip(_lblTitle, "点击切换到下一个项目");
 
             _lblSub.AutoSize = false;
+            _lblSub.AutoEllipsis = true;
             _lblSub.TextAlign = ContentAlignment.MiddleCenter;
             _lblSub.Font = new Font("Microsoft YaHei UI", 9F);
             _lblSub.ForeColor = Ui.TextSub;
@@ -176,10 +245,11 @@ namespace Work
             _flow.DragEnter += OnFormDragEnter;
             _flow.DragDrop += OnFormDragDrop;
 
-            var status = new Panel { Dock = DockStyle.Bottom, Height = Px(34), BackColor = Color.FromArgb(252, 253, 255) };
+            var status = new Panel { Dock = DockStyle.Bottom, Height = Px(34), BackColor = Ui.StatusBg };
+            _status = status;
             status.Paint += (_, e) =>
             {
-                using var pen = new Pen(Color.FromArgb(232, 236, 243));
+                using var pen = new Pen(Ui.PanelLine);
                 e.Graphics.DrawLine(pen, 0, 0, status.Width, 0);
             };
 
@@ -207,6 +277,7 @@ namespace Work
                 Dock = DockStyle.Right,
                 Width = 0
             };
+            _editBar = editBar;
 
             var editButtons = new[] { _btnEdit, _btnDone, _btnDeleteSel, _btnSelectAll };
             foreach (var b in editButtons) editBar.Controls.Add(b);
@@ -241,9 +312,10 @@ namespace Work
             LayoutEditButtons();
 
             _lblHint.Dock = DockStyle.Fill;
+            _lblHint.AutoSize = false;
             _lblHint.TextAlign = ContentAlignment.MiddleLeft;
             _lblHint.Padding = new Padding(Px(18), 0, Px(4), 0);
-            _lblHint.ForeColor = Color.FromArgb(150, 160, 178);
+            _lblHint.ForeColor = Ui.HintFg;
             _lblHint.Font = new Font("Microsoft YaHei UI", 8.5F);
             _lblHint.AutoEllipsis = true;
             status.Controls.Add(_lblHint);
@@ -298,24 +370,31 @@ namespace Work
             {
                 Text = text,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(240, 244, 251),
-                ForeColor = Color.FromArgb(62, 76, 98),
                 Font = new Font("Microsoft YaHei UI", 9F),
                 Size = new Size(Px(width), Px(28)),
                 Cursor = Cursors.Hand,
                 UseVisualStyleBackColor = false,
                 TabStop = false
             };
-            b.FlatAppearance.BorderSize = 1;
-            b.FlatAppearance.BorderColor = Color.FromArgb(223, 230, 240);
-            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(230, 239, 253);
-            b.FlatAppearance.MouseDownBackColor = Color.FromArgb(218, 231, 252);
+            StyleBarButton(b);
             return b;
+        }
+
+        private static void StyleBarButton(Button b)
+        {
+            b.UseVisualStyleBackColor = false;
+            b.BackColor = Ui.BarBtnBg;
+            b.ForeColor = Ui.BarBtnFg;
+            b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.BorderColor = Ui.BarBtnBorder;
+            b.FlatAppearance.MouseOverBackColor = Ui.BarBtnHover;
+            b.FlatAppearance.MouseDownBackColor = Ui.BarBtnDown;
         }
 
         private void RestoreWindow()
         {
-            MinimumSize = new Size(Px(720), Px(470));
+            // 最小宽度按“只放得下一列卡片”算：卡片 190 + 间距 12，两列放不下时自然就是 1 列
+            MinimumSize = new Size(Px(420), Px(430));
 
             // 配置里存的是逻辑像素（DIP），换缩放比例也能还原成合适的窗口大小
             int w = _cfg.WinWidth > 200 ? _cfg.WinWidth : 1020;
@@ -325,7 +404,7 @@ namespace Work
             int pw = Math.Min(Px(w), wa.Width - Px(40));
             int ph = Math.Min(Px(h), wa.Height - Px(40));
 
-            ClientSize = new Size(Math.Max(Px(720), pw), Math.Max(Px(470), ph));
+            ClientSize = new Size(Math.Max(Px(420), pw), Math.Max(Px(430), ph));
             if (_cfg.WinMaximized) WindowState = FormWindowState.Maximized;
         }
 
@@ -346,8 +425,13 @@ namespace Work
             var colorMenu = new ToolStripMenuItem("颜色标记");
             foreach (var (text, hex) in ColorPalette)
             {
+                // 有颜色的项标 Tag="color"，让菜单样式别把它刷成普通文字色；「默认（无色）」跟主题走
                 var item = new ToolStripMenuItem(text);
-                if (hex.Length > 0) item.ForeColor = CardControl.ParseColor(hex);
+                if (hex.Length > 0)
+                {
+                    item.Tag = "color";
+                    item.ForeColor = CardControl.ParseColor(hex);
+                }
                 string picked = hex;
                 item.Click += (_, _) => SetEntryColor(_ctxEntry, picked);
                 colorMenu.DropDownItems.Add(item);
@@ -377,11 +461,102 @@ namespace Work
             _moreMenu.Items.Add(new ToolStripSeparator());
             MenuItem("使用说明", ShowHelp);
 
-            // 两个菜单统一成主界面的风格：白底、蓝色悬停、细边框
+            // 两个菜单统一成主界面的风格：卡片底、主色悬停、细边框
             Ui.StyleMenu(_cardMenu, 9.5f);
             Ui.StyleMenu(_moreMenu, 9.5f);
 
             _moreMenu.Closed += (_, _) => _moreClosedAt = DateTime.UtcNow;
+        }
+
+        /// <summary>切换夜间模式：换配色 + 刷新所有已存在控件，最后写盘</summary>
+        private void SetDarkMode(bool dark)
+        {
+            if (Ui.Dark == dark) return;
+
+            Ui.SetDark(dark);
+            _cfg.Dark = dark;
+            ApplyTheme();
+            Store.Save(_cfg);
+
+            ShowHint(dark ? "已切换到夜间模式" : "已切换到浅色模式");
+        }
+
+        /// <summary>把当前主题应用到已经建好的控件上（控件是在构造时按旧配色建的）</summary>
+        private void ApplyTheme()
+        {
+            SuspendLayout();
+
+            BackColor = Ui.Bg;
+
+            _topBar.BackColor = Ui.BarBg;
+            _header.BackColor = Ui.Bg;
+            _status!.BackColor = Ui.StatusBg;
+            _editBar!.BackColor = Ui.Bg;
+            _flow.BackColor = Ui.Bg;
+
+            if (_lblBar != null) _lblBar.ForeColor = Ui.TextSub;
+
+            _cbo.BackColor = Ui.BarBtnBg;
+            _cbo.ForeColor = Ui.TextMain;
+
+            foreach (var b in _barButtons) StyleBarButton(b);
+            if (_btnTheme != null) _btnTheme.Text = Ui.Dark ? "深色" : "浅色";
+
+            _lblTitle.ForeColor = Ui.TextMain;
+            _lblSub.ForeColor = Ui.TextSub;
+            UpdateHintText();
+
+            // 编辑按钮组
+            Ui.StyleButton(_btnEdit, false);
+            _btnEdit.ForeColor = Ui.Accent;
+            Ui.StyleButton(_btnSelectAll, false);
+            Ui.StyleButton(_btnDone, true);
+            Ui.StyleButton(_btnDeleteSel, false);
+            UpdateEditStatus();
+
+            // 卡片与“新增入口”
+            foreach (Control c in _flow.Controls)
+            {
+                c.BackColor = Ui.Bg;
+                c.Invalidate();
+            }
+
+            // 菜单（主题项已挪到顶栏按钮，这里只需重套一遍配色）
+            Ui.StyleMenu(_cardMenu, 9.5f);
+            Ui.StyleMenu(_moreMenu, 9.5f);
+
+            ResumeLayout(true);
+
+            // 配色换完立刻重画一遍，别等下一次鼠标移动/窗口事件才刷新
+            Invalidate(true);
+            _topBar.Invalidate(true);
+            _header.Invalidate(true);
+            _status.Invalidate(true);
+            _flow.Invalidate(true);
+            Update();
+            ApplyTitleBarTheme();
+        }
+
+        /// <summary>让标题栏跟着主题走（深色主题下不再是刺眼的白色标题栏）</summary>
+        private void ApplyTitleBarTheme()
+        {
+            if (!IsHandleCreated) return;
+            int on = Ui.Dark ? 1 : 0;
+            try
+            {
+                // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE（Win10 2004+），19 是更早版本的编号
+                if (DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
+
+                // 属性改完系统不一定马上重画标题栏：先当成失活刷一次再刷回激活，标题栏才会整块换色
+                SendMessage(Handle, 0x0086, IntPtr.Zero, IntPtr.Zero);      // WM_NCACTIVATE(false)
+                SendMessage(Handle, 0x0086, (IntPtr)1, IntPtr.Zero);        // WM_NCACTIVATE(true)
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0100 | 0x0400); // INVALIDATE|FRAME|UPDATENOW
+            }
+            catch
+            {
+                // 老系统上没有这个属性，忽略即可
+            }
         }
 
         // ---------------------------------------------------------------- 批量编辑
@@ -472,7 +647,7 @@ namespace Work
             _lblHint.Text = _editMode
                 ? "编辑模式：点卡片选中（可多选），点「删除所选」批量删除，Esc 退出"
                 : "单击打开   ·   右键可改颜色 / 修改 / 删除   ·   按住卡片拖动可排序   ·   把文件夹拖进窗口即可新增";
-            _lblHint.ForeColor = _editMode ? Ui.Accent : Color.FromArgb(150, 160, 178);
+            _lblHint.ForeColor = _editMode ? Ui.Accent : Ui.HintFg;
         }
 
         /// <summary>在底部提示条临时显示一句话，几秒后恢复</summary>
@@ -667,7 +842,8 @@ namespace Work
                 // 每张卡右侧都带 gap 外边距，所以按 cols*(w+gap) <= avail 反算
                 int cols = Math.Max(1, avail / (minW + gap));
                 int w = avail / cols - gap;
-                if (w > maxW) w = maxW;
+                // 单列时铺满整行（窄窗口下卡片不会右边空一截），多列时限制最大宽度
+                if (cols > 1 && w > maxW) w = maxW;
                 if (w < minW) w = minW;
 
                 int h = Px(74);
