@@ -143,21 +143,23 @@ namespace Work
             _header.BackColor = Ui.Bg;
 
             _lblTitle.AutoSize = false;
+            _lblTitle.AutoEllipsis = true;
             _lblTitle.TextAlign = ContentAlignment.MiddleCenter;
-            _lblTitle.Font = new Font("Microsoft YaHei UI", 19F, FontStyle.Bold);
+            _lblTitle.Font = new Font("Microsoft YaHei UI", 26F, FontStyle.Bold);
             _lblTitle.ForeColor = Ui.TextMain;
+            // 点标题 = 切到下一个项目；悬停给一点反馈，让人知道可以点
+            _lblTitle.Cursor = Cursors.Hand;
+            _lblTitle.Click += (_, _) => NextProject();
+            _lblTitle.MouseEnter += (_, _) => _lblTitle.ForeColor = Ui.Accent;
+            _lblTitle.MouseLeave += (_, _) => _lblTitle.ForeColor = Ui.TextMain;
+
+            var titleTip = new ToolTip();
+            titleTip.SetToolTip(_lblTitle, "点击切换到下一个项目");
 
             _lblSub.AutoSize = false;
             _lblSub.TextAlign = ContentAlignment.MiddleCenter;
             _lblSub.Font = new Font("Microsoft YaHei UI", 9F);
             _lblSub.ForeColor = Ui.TextSub;
-
-            void LayoutHeader()
-            {
-                int w = _header.ClientSize.Width;
-                _lblTitle.SetBounds(0, Px(20), w, Px(44));
-                _lblSub.SetBounds(0, Px(64), w, Px(22));
-            }
 
             _header.Controls.AddRange(new Control[] { _lblTitle, _lblSub });
             _header.Resize += (_, _) => LayoutHeader();
@@ -260,6 +262,34 @@ namespace Work
             Controls.Add(_topBar);
 
             ResumeLayout(true);
+        }
+
+        /// <summary>标题只占文字宽度并居中，避免整行空白区域也能点（右侧要留给编辑按钮）</summary>
+        private void LayoutHeader()
+        {
+            int w = _header.ClientSize.Width;
+            if (w <= 0) return;
+
+            int th = Px(44);
+            int tw = TextRenderer.MeasureText(_lblTitle.Text, _lblTitle.Font).Width + Px(24);
+            int limit = w - Px(220);
+            if (limit < Px(80)) limit = Px(80);
+            if (tw > limit) tw = limit;
+
+            _lblTitle.SetBounds(Math.Max(0, (w - tw) / 2), Px(20), tw, th);
+            _lblSub.SetBounds(0, Px(64), w, Px(22));
+        }
+
+        /// <summary>点标题：切到下一个项目（到末尾回到第一个）</summary>
+        private void NextProject()
+        {
+            int n = _cbo.Items.Count;
+            if (n <= 1)
+            {
+                ShowHint("当前只有一个项目，点「＋ 新建」可以再加");
+                return;
+            }
+            _cbo.SelectedIndex = (_cbo.SelectedIndex + 1) % n;
         }
 
         private Button MakeBarButton(string text, int width)
@@ -514,6 +544,7 @@ namespace Work
             {
                 _lblTitle.Text = "没有项目";
                 _lblSub.Text = string.Empty;
+                LayoutHeader();
                 _flow.ResumeLayout();
                 return;
             }
@@ -522,6 +553,7 @@ namespace Work
             _lblSub.Text = p.Entries.Count == 0
                 ? "这里还没有快捷入口 —— 点「＋ 新增入口」，或把文件夹直接拖进窗口"
                 : $"共 {p.Entries.Count} 个快捷入口   ·   单击打开   ·   右键改颜色 / 修改 / 删除   ·   按住拖动可排序";
+            LayoutHeader();
 
             foreach (var en in p.Entries)
             {
