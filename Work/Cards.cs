@@ -583,6 +583,110 @@ namespace Work
         }
     }
 
+    /// <summary>
+    /// 「复用窗口」开关：左边文字 + 右边胶囊滑钮，颜色全部实时取主题色，
+    /// 开 = 强调色底、滑块靠右；关 = 灰底、滑块靠左。切主题只需 Invalidate。
+    /// </summary>
+    internal sealed class SwitchButton : Control
+    {
+        private bool _on;
+        private bool _hover;
+        private bool _down;
+
+        internal event Action<bool>? Toggled;
+
+        internal SwitchButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.Opaque, true);
+            BackColor = Ui.Bg;
+            Font = new Font("Microsoft YaHei UI", 8.5F);
+            Cursor = Cursors.Hand;
+            Size = new Size(Ui.Px(104), Ui.Px(26));
+        }
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool ShowCaption { get; set; } = true;
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal string Caption { get; set; } = "复用窗口";
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool On
+        {
+            get => _on;
+            set
+            {
+                if (_on == value) return;
+                _on = value;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && _down)
+            {
+                _down = false;
+                On = !On;
+                Invalidate();
+                Toggled?.Invoke(On);
+            }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Ui.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int pillW = Ui.Px(34);
+            int pillH = Ui.Px(18);
+            int pillX = Width - pillW - Ui.Px(1);
+            int pillY = (Height - pillH) / 2;
+
+            var fg = _on ? Ui.TextMain : (_hover ? Ui.TextBody : Ui.TextSub);
+            if (ShowCaption)
+            {
+                var textRect = new Rectangle(0, 0, Math.Max(4, pillX - Ui.Px(8)), Height);
+                TextRenderer.DrawText(g, Caption, Font, textRect, fg,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+
+            // 胶囊底：开=强调色，关=描边灰（两套主题都用 Blend 出来，保证都不刺眼）
+            var track = _on
+                ? (_down ? Ui.AccentDown : (_hover ? Ui.AccentHover : Ui.Accent))
+                : Ui.Blend(Ui.Border, Ui.TextSub, _hover ? 0.55f : 0.35f);
+
+            using (var path = Ui.Rounded(new Rectangle(pillX, pillY, pillW, pillH), pillH / 2))
+            {
+                if (path.PointCount > 0)
+                {
+                    using var brush = new SolidBrush(track);
+                    g.FillPath(brush, path);
+                }
+            }
+
+            // 滑块
+            int knob = pillH - Ui.Px(4);
+            int knobX = _on ? pillX + pillW - knob - Ui.Px(2) : pillX + Ui.Px(2);
+            using (var brush = new SolidBrush(Color.White))
+                g.FillEllipse(brush, knobX, pillY + Ui.Px(2), knob, knob);
+        }
+    }
+
     /// <summary>顶栏的项目选择器：圆角描边 + 下拉菜单，替代方硬的 ComboBox</summary>
     internal sealed class ProjectPicker : Control
     {

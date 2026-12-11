@@ -44,6 +44,7 @@ namespace Work
         private Button? _btnTheme;
         private Panel? _status;
         private Panel? _editBar;
+        private readonly SwitchButton _swReuse = new();
 
         private readonly Button _btnEdit = Ui.MakeButton("编辑", 58, 24, false);
         private readonly Button _btnSelectAll = Ui.MakeButton("全选", 58, 24, false);
@@ -434,6 +435,20 @@ namespace Work
             var editButtons = new[] { _btnEdit, _btnDone, _btnDeleteSel, _btnSelectAll };
             foreach (var b in editButtons) editBar.Controls.Add(b);
 
+            // 「复用窗口」开关放在编辑按钮正下方：开 = 单击复用同一个资源管理器窗口，关 = 每次都新开
+            _swReuse.On = _cfg.ReuseWindow;
+            PathUtil.ReuseWindow = _cfg.ReuseWindow;
+            _swReuse.Toggled += on =>
+            {
+                _cfg.ReuseWindow = on;
+                PathUtil.ReuseWindow = on;
+                Store.Save(_cfg);
+                ShowHint(on ? "已开启复用：单击会在同一个资源管理器窗口里切换目录" : "已关闭复用：每次单击都会新开一个资源管理器窗口");
+            };
+            editBar.Controls.Add(_swReuse);
+            var reuseTip = new ToolTip();
+            reuseTip.SetToolTip(_swReuse, "开：单击复用上一次打开的资源管理器窗口（快）\r\n关：每次单击都新开一个窗口");
+
             void LayoutEditButtons()
             {
                 int total = Px(14);
@@ -441,6 +456,8 @@ namespace Work
                 {
                     if (b.Visible) total += b.Width + Px(8);
                 }
+                // 第二行的开关也要算进去，否则它会顶到窗口外面
+                total = Math.Max(total, Px(14) + _swReuse.Width + Px(14));
                 if (editBar.Width != total) editBar.Width = total;
 
                 int right = Px(14);
@@ -455,6 +472,9 @@ namespace Work
                 Place(_btnDeleteSel);
                 Place(_btnSelectAll);
                 Place(_btnEdit);
+
+                // 开关贴右、放在按钮下面一行
+                _swReuse.SetBounds(editBar.Width - Px(14) - _swReuse.Width, Px(52), _swReuse.Width, _swReuse.Height);
 
                 // 编辑按钮宽度变了，标题要重新算，别被按钮压住
                 LayoutHeader();
@@ -554,6 +574,15 @@ namespace Work
         {
             int w = _header.ClientSize.Width;
             if (w <= 0) return;
+
+            // 窗口很窄时开关只留胶囊（说明文字会压到副标题），宽了再显示「复用窗口」
+            bool showCap = w >= Px(430);
+            if (_swReuse.ShowCaption != showCap)
+            {
+                _swReuse.ShowCaption = showCap;
+                _swReuse.Width = showCap ? Px(104) : Px(36);
+                _layoutEditButtons?.Invoke();
+            }
 
             // 右侧「编辑 / 完成」按钮是停靠的独立面板，标题和副标题只在它左边的区域里排版，避免被压住
             int reserve = _editBar != null && _editBar.Width > 0 ? _editBar.Width : 0;
@@ -715,6 +744,8 @@ namespace Work
             _header.BackColor = Ui.Bg;
             _status!.BackColor = Ui.StatusBg;
             _editBar!.BackColor = Ui.Bg;
+            _swReuse.BackColor = Ui.Bg;
+            _swReuse.Invalidate();
             _viewport.BackColor = Ui.Bg;
             _flow.BackColor = Ui.Bg;
 
@@ -894,7 +925,7 @@ namespace Work
         {
             _lblHint.Text = _editMode
                 ? "编辑模式：点卡片选中（可多选），点「删除所选」批量删除，Esc 退出"
-                : "单击打开   ·   右键可改颜色 / 修改 / 删除   ·   按住卡片拖动可排序   ·   把文件夹拖进窗口即可新增";
+                : "单击打开（窗口复用看右上开关）  ·  右键改颜色 / 修改 / 删除  ·  拖动可排序  ·  拖文件夹进来可新增";
             _lblHint.ForeColor = _editMode ? Ui.Accent : Ui.HintFg;
         }
 
@@ -1043,7 +1074,9 @@ namespace Work
                         return;
                     }
 
-                    if ((DateTime.UtcNow - _lastOpenAt).TotalMilliseconds < 500) return;
+                    // 单击：复用开关打开就走复用（快），关掉就每次新开一个窗口
+                    // 只挡掉“一次双击被算两下”的情况（150ms），连续点两个不同按钮不会被吃掉
+                    if ((DateTime.UtcNow - _lastOpenAt).TotalMilliseconds < 150) return;
                     _lastOpenAt = DateTime.UtcNow;
                     OpenEntry(c.Model);
                 };
@@ -1474,10 +1507,10 @@ namespace Work
             RenderProject();
         }
 
-        private void OpenEntry(Entry? en)
+        private void OpenEntry(Entry? en, bool forceNewWindow = false)
         {
             if (en == null) return;
-            if (!PathUtil.Open(en.Path, out var msg))
+            if (!PathUtil.Open(en.Path, out var msg, this, forceNewWindow))
             {
                 MsgDialog.Info(this, msg);
             }
@@ -1499,14 +1532,7 @@ namespace Work
 
         private void SafeOpen(string path)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + path + "\"") { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                MsgDialog.Info(this, "打开失败：" + ex.Message);
-            }
+            ExplorerFast.OpenAsync(path, forceNewWindow: false, this);
         }
 
         // ---------------------------------------------------------------- 拖拽 / 配置
