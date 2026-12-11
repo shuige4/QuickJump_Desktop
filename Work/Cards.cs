@@ -258,6 +258,38 @@ namespace Work
             }
         }
 
+        private static Form? OwnerForm(IWin32Window? owner) =>
+            owner as Form ?? (owner as Control)?.FindForm();
+
+        /// <summary>
+        /// 弹出自家写的模态窗（输入框、提示框）。
+        /// 主窗口置顶时弹窗也必须置顶，否则非置顶的弹窗会被顶到主窗口下面去——
+        /// 模态循环又把主窗口禁用了，用户看到的就是“窗口卡死、点什么都动不了”。
+        /// </summary>
+        internal static DialogResult ShowModal(Form dlg, IWin32Window? owner)
+        {
+            var f = OwnerForm(owner);
+            if (f != null && Chrome.IsReallyTopMost(f))
+            {
+                dlg.TopMost = true;
+                dlg.Shown += (_, _) => Chrome.RaiseTopMost(dlg);
+            }
+
+            return owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+        }
+
+        /// <summary>
+        /// 弹出系统自带的对话框（文件夹选择框、文件打开/保存框）。
+        /// 这类窗口不归我们画，没法让它置顶，所以反过来：打开期间先摘掉主窗口的置顶，
+        /// 关掉再恢复，避免系统对话框被压在置顶的主窗口下面。
+        /// </summary>
+        internal static DialogResult ShowShellDialog(CommonDialog dlg, Form? owner)
+        {
+            if (owner == null) return dlg.ShowDialog();
+            using (Chrome.SuspendTopMost(owner))
+                return dlg.ShowDialog(owner);
+        }
+
         /// <summary>统一风格的右键菜单（白底 + 蓝色悬停 + 细边框）</summary>
         internal static void StyleMenu(ContextMenuStrip menu, float fontSize = 9.5f)
         {
@@ -1117,14 +1149,14 @@ namespace Work
         internal static void Info(IWin32Window? owner, string text, string caption = "快捷打开")
         {
             using var dlg = new MsgDialog(caption, text, false, "确定", "取消");
-            if (owner != null) dlg.ShowDialog(owner); else dlg.ShowDialog();
+            Ui.ShowModal(dlg, owner);
         }
 
         internal static bool Confirm(IWin32Window? owner, string text, string caption,
             string okText = "确定", string cancelText = "取消")
         {
             using var dlg = new MsgDialog(caption, text, true, okText, cancelText);
-            var r = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            var r = Ui.ShowModal(dlg, owner);
             return r == DialogResult.Yes;
         }
     }
@@ -1403,6 +1435,157 @@ namespace Work
             TextRenderer.DrawText(g, "＋  新增入口", FontText, textRect,
                 _editMode ? Ui.HintFg : (_hover ? Ui.Accent : Ui.TextSub),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    /// <summary>
+    /// 右下角的圆形悬浮按钮：点一下切换“窗口始终在最前面”。
+    /// 关着的时候是淡边框 + 灰色箭头，开着的时候整颗填主题色 + 白色箭头，状态一眼能看出来。
+    /// </summary>
+    internal sealed class PinButton : Control
+    {
+        private bool _hover;
+        private bool _active;
+        private bool _pressed;
+
+        /// <summary>是否已置顶</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool Active
+        {
+            get => _active;
+            set
+            {
+                if (_active == value) return;
+                _active = value;
+                Invalidate();
+            }
+        }
+
+        internal PinButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Ui.Bg;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+        }
+
+        /// <summary>控件本身剪成圆形，这样浮在卡片上时，四个角露出的是底下的卡片而不是一块底色</summary>
+        private void UpdateRegion()
+        {
+            var r = CircleRect();
+            var old = Region;
+            if (r.Width <= 2 || r.Height <= 2)
+            {
+                Region = null;
+            }
+            else
+            {
+                using var path = new GraphicsPath();
+                path.AddEllipse(r);
+                Region = new Region(path);
+            }
+            old?.Dispose();
+        }
+
+        private Rectangle CircleRect()
+        {
+            int s = Math.Min(Width, Height);
+            if (s <= 4) return Rectangle.Empty;
+            return new Rectangle((Width - s) / 2, (Height - s) / 2, s - 1, s - 1);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            UpdateRegion();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            int s = Math.Min(Width, Height);
+            if (s <= 4) return;
+            var circle = CircleRect();
+            if (circle.Width <= 2) return;
+
+            // Region 的圆边是硬裁剪，直接按它画圆会有一圈锯齿。
+            // 先把整个（被裁成圆的）区域铺成主题底色，再把圆往里缩一点画：
+            // 这样锯齿那条线落在底色上，等于看不见，圆本身的抗锯齿边缘是完整的。
+            using (var bgBrush = new SolidBrush(Ui.Bg))
+                g.FillRectangle(bgBrush, ClientRectangle);
+
+            // 留出缩放余量：悬停放大后仍在裁剪圆内，不会被切掉
+            int inset = Math.Max(3, (int)Math.Round(Ui.Scale * 2f));
+            var baseRect = Rectangle.Inflate(circle, -inset, -inset);
+            if (baseRect.Width <= 4) return;
+
+            // 悬停不再描强调色边框，改成整体微微放大一点点（按下时回落到原尺寸）
+            float scale = _pressed ? 1f : (_hover ? 1.06f : 1f);
+            int dw = (int)Math.Round(baseRect.Width * scale);
+            int dh = (int)Math.Round(baseRect.Height * scale);
+            var drawRect = new Rectangle(
+                baseRect.X + (baseRect.Width - dw) / 2,
+                baseRect.Y + (baseRect.Height - dh) / 2,
+                dw, dh);
+
+            Color fill = _active
+                ? (_pressed ? Ui.Blend(Ui.Accent, Ui.Bg, 0.18f) : Ui.Accent)
+                : (_pressed ? Ui.CardBg : (_hover ? Ui.Hover : Ui.CardBg));
+            Color border = _active ? Ui.Accent : Ui.Border;
+
+            using (var b = new SolidBrush(fill)) g.FillEllipse(b, drawRect);
+            using (var p = new Pen(border, 1.4f)) g.DrawEllipse(p, drawRect);
+
+            Color icon = _active ? Color.White : (_hover ? Ui.TextMain : Ui.TextSub);
+            DrawPinIcon(g, drawRect, icon);
+        }
+
+        /// <summary>“置顶”图标：线条勾勒的钉针（顶帽 → 收腰 → 宽底 → 中间一根针）</summary>
+        private static void DrawPinIcon(Graphics g, Rectangle rect, Color color)
+        {
+            float u = rect.Width;                        // 以圆直径为单位，跟着缩放一起变
+            float cx = rect.Left + rect.Width / 2f;
+            float cy = rect.Top + rect.Height / 2f;
+
+            float topY = cy - u * 0.250f;
+            float neckY = cy - u * 0.133f;
+            float bottomY = cy + u * 0.017f;
+            float tipY = cy + u * 0.225f;
+
+            float halfTop = u * 0.125f;
+            float halfNeck = u * 0.075f;
+            float halfBottom = u * 0.190f;
+
+            using var pen = new Pen(color, Math.Max(1.5f, u * 0.042f))
+            {
+                LineJoin = LineJoin.Miter,
+                MiterLimit = 2.5f,
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            };
+
+            // 闭合轮廓：顶边 → 右侧收腰 → 右下角 → 底边 → 左下角 → 左侧收腰 → 回顶边
+            g.DrawPolygon(pen, new[]
+            {
+                new PointF(cx - halfTop, topY),
+                new PointF(cx + halfTop, topY),
+                new PointF(cx + halfNeck, neckY),
+                new PointF(cx + halfBottom, bottomY),
+                new PointF(cx - halfBottom, bottomY),
+                new PointF(cx - halfNeck, neckY)
+            });
+
+            // 针
+            g.DrawLine(pen, cx, bottomY, cx, tipY);
         }
     }
 }

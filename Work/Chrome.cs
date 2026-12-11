@@ -309,7 +309,113 @@ namespace Work
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_FRAMECHANGED = 0x0020;
 
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TOPMOST = 0x00000008;
+        private static readonly IntPtr HWND_TOPMOST = new(-1);
+        private static readonly IntPtr HWND_NOTOPMOST = new(-2);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong(IntPtr hWnd, int index);
+
+        /// <summary>窗口当前是不是真的带 WS_EX_TOPMOST（跟上层的期望值可能不一致）</summary>
+        internal static bool IsReallyTopMost(Form f)
+        {
+            if (!f.IsHandleCreated) return false;
+            return (GetWindowLong(f.Handle, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        }
+
+        /// <summary>
+        /// 把置顶状态纠正回期望值。
+        /// 系统在“摇动窗口最小化其他窗口”（Aero Shake）、极速拖动、某些还原/激活时序下
+        /// 会把 WS_EX_TOPMOST 悄悄摘掉，之后窗口就沉下去了，所以这里定期对一下。
+        /// </summary>
+        internal static bool EnsureTopMost(Form f, bool want)
+        {
+            if (!f.IsHandleCreated || f.WindowState == FormWindowState.Minimized) return false;
+            if (_suspendTopMost > 0) return false;   // 系统对话框正开着，先别抢最上层
+            bool now = IsReallyTopMost(f);
+            if (now == want) return false;
+
+            Dbg($"置顶状态被改掉：期望={want} 实际={now}，重新设置");
+            if (f.TopMost != want) f.TopMost = want;
+            if (IsReallyTopMost(f) != want)
+            {
+                SetWindowPos(f.Handle, want ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            }
+            return true;
+        }
+
         private static DateTime _lastForceFix = DateTime.MinValue;
+
+        /// <summary>把某个窗口顶到最上层（不移动、不改大小、不抢焦点）</summary>
+        internal static void RaiseTopMost(Form f)
+        {
+            if (!f.IsHandleCreated) return;
+            SetWindowPos(f.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+        }
+
+        private static int _suspendTopMost;
+
+        /// <summary>
+        /// 临时摘掉置顶，给系统自带的对话框（文件夹选择框、文件打开/保存框）让路；
+        /// 这些窗口不受我们控制，主窗口还压在最上层的话会把它们盖住。Dispose 时恢复。
+        /// </summary>
+        internal static IDisposable SuspendTopMost(Form f)
+        {
+            var scopes = new List<IDisposable>();
+            for (Form? cur = f; cur != null; cur = cur.Owner) scopes.Add(SuspendOne(cur));
+            return new ChainScope(scopes);
+        }
+
+        private sealed class ChainScope : IDisposable
+        {
+            private readonly List<IDisposable> _scopes;
+            private bool _done;
+
+            internal ChainScope(List<IDisposable> scopes) => _scopes = scopes;
+
+            public void Dispose()
+            {
+                if (_done) return;
+                _done = true;
+                for (int i = _scopes.Count - 1; i >= 0; i--) _scopes[i].Dispose();
+            }
+        }
+
+        private static IDisposable SuspendOne(Form f)
+        {
+            bool was = IsReallyTopMost(f);
+            _suspendTopMost++;
+            if (was && f.IsHandleCreated)
+            {
+                f.TopMost = false;
+                SetWindowPos(f.Handle, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+            }
+
+            return new ResumeScope(f, was);
+        }
+
+        private sealed class ResumeScope : IDisposable
+        {
+            private readonly Form _f;
+            private readonly bool _was;
+            private bool _done;
+
+            internal ResumeScope(Form f, bool was) { _f = f; _was = was; }
+
+            public void Dispose()
+            {
+                if (_done) return;
+                _done = true;
+                _suspendTopMost--;
+                if (_was && _f.IsHandleCreated && !_f.IsDisposed)
+                {
+                    _f.TopMost = true;
+                    SetWindowPos(_f.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+                }
+            }
+        }
 
         /// <summary>
         /// 把客户区顶到窗口最上边（只剩一圈缩放边框），系统标题栏就不再绘制了。

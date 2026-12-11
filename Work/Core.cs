@@ -33,6 +33,9 @@ namespace Work
         public bool WinMaximized { get; set; }
         /// <summary>夜间模式</summary>
         public bool Dark { get; set; }
+
+        /// <summary>窗口置顶（右下角悬浮按钮控制，会记住）</summary>
+        public bool TopMost { get; set; }
     }
 
     /// <summary>配置读写：保存在 exe 同目录的 config.json，随程序携带</summary>

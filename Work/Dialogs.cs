@@ -141,7 +141,12 @@ namespace Work
                     dlg.SelectedPath = full;
                 }
 
-                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedPath.Length > 0)
+                // 系统文件夹选择框不归我们画：打开期间连本对话框和主窗口的置顶一起摘掉，关掉再恢复
+                DialogResult r;
+                using (Chrome.SuspendTopMost(this))
+                    r = dlg.ShowDialog(this);
+
+                if (r == DialogResult.OK && dlg.SelectedPath.Length > 0)
                 {
                     _path.Box.Text = dlg.SelectedPath;
                     if (_name.Box.Text.Trim().Length == 0) _name.Box.Text = SuggestName(dlg.SelectedPath);
@@ -290,7 +295,7 @@ namespace Work
         internal static string? Show(IWin32Window owner, string caption, string label, string value)
         {
             using var dlg = new TextPromptDialog(caption, label, value);
-            return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.Value : null;
+            return Ui.ShowModal(dlg, owner) == DialogResult.OK ? dlg.Value : null;
         }
     }
 }

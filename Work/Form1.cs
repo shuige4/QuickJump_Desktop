@@ -38,6 +38,11 @@ namespace Work
         private Action? _layoutEditButtons;
         private DateTime _moreClosedAt = DateTime.MinValue;
 
+        private PinButton? _pinBtn;
+        private ToolTip? _pinTip;
+        /// <summary>用户希望的置顶状态（实际窗口样式可能被系统改掉，见 Chrome.EnsureTopMost）</summary>
+        private bool _wantTopMost;
+
         private Entry? _ctxEntry;
         private DateTime _lastOpenAt = DateTime.MinValue;
 
@@ -61,6 +66,8 @@ namespace Work
             Icon = Ui.AppIcon;
             KeyPreview = true;
             BackColor = Ui.Bg;
+            _wantTopMost = _cfg.TopMost;
+            TopMost = _wantTopMost;
 
             BuildUi();
             BuildMenus();
@@ -92,7 +99,12 @@ namespace Work
         {
             if (_frameGuard != null) return;
             _frameGuard = new System.Windows.Forms.Timer { Interval = 800 };
-            _frameGuard.Tick += (_, _) => Chrome.EnsureFrameless(this);
+            _frameGuard.Tick += (_, _) =>
+            {
+                Chrome.EnsureFrameless(this);
+                // 每 800ms 对一次置顶位：系统在某些操作后会悄悄摘掉它，这里补回来（只是读一次样式，几乎无开销）
+                if (Chrome.EnsureTopMost(this, _wantTopMost)) UpdatePinState();
+            };
             _frameGuard.Start();
         }
 
@@ -137,6 +149,8 @@ namespace Work
 
             // 最大化/还原时窗口变大变小的区域系统不一定重画，不整窗刷一遍会残留别处的画面
             if (st != FormWindowState.Minimized) Invalidate(true);
+
+            LayoutPin();
         }
 
         /// <summary>
@@ -192,6 +206,14 @@ namespace Work
             // 客户区就被压下去一条标题栏。这里每次状态变化后自检一遍，压下去了就顶回来。
             if (m.Msg == 0x0006 || m.Msg == 0x0086 || m.Msg == 0x0007 || m.Msg == 0x02E0)
                 Chrome.EnsureFrameless(this);
+
+            // 激活 / 重新显示的那一刻，系统有可能顺手把 WS_EX_TOPMOST 摘掉
+            // （典型场景：置顶状态下点了路径按钮、鼠标快速拖动触发系统“摇动最小化”，
+            //  其他窗口回来之后本程序就沉下去了）。这里按用户的期望值补回去。
+            if (m.Msg == 0x0006 || m.Msg == 0x0018 || m.Msg == 0x0007 || m.Msg == 0x0047)
+            {
+                if (Chrome.EnsureTopMost(this, _wantTopMost)) UpdatePinState();
+            }
         }
 
         private Project? Current
@@ -449,7 +471,57 @@ namespace Work
             _titleBar = titleBar;
             Controls.Add(titleBar);
 
+            // 右下角悬浮的“置顶”按钮：不占布局，浮在卡片和滚动条上面
+            var pin = new PinButton { Size = new Size(Px(42), Px(42)) };
+            _pinBtn = pin;
+            pin.Click += (_, _) => ToggleTopMost();
+            // 悬浮按钮正好压在卡片区右下角，拖文件进来 / 滚轮落在这里也要能用
+            pin.AllowDrop = true;
+            pin.DragEnter += OnFormDragEnter;
+            pin.DragDrop += OnFormDragDrop;
+            pin.MouseWheel += OnFlowWheel;
+            _pinTip = new ToolTip();
+            Controls.Add(pin);
+            pin.BringToFront();
+            LayoutPin();
+            UpdatePinState();
+
             ResumeLayout(true);
+        }
+
+        /// <summary>悬浮置顶按钮跟着窗口右下角走（在底部状态条上方一点，右侧避开滚动条）</summary>
+        private void LayoutPin()
+        {
+            if (_pinBtn == null || _status == null) return;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w <= 0 || h <= 0) return;
+
+            int size = _pinBtn.Width;
+            int x = Math.Max(Px(4), w - size - Px(22));
+            int y = Math.Max(Px(4), h - _status.Height - size - Px(14));
+            _pinBtn.SetBounds(x, y, size, size);
+            _pinBtn.BringToFront();
+        }
+
+        /// <summary>点右下角悬浮按钮：切换“窗口始终在最前面”，并记住这个状态</summary>
+        private void ToggleTopMost()
+        {
+            bool on = !_wantTopMost;
+            _wantTopMost = on;
+            TopMost = on;
+            if (Chrome.IsReallyTopMost(this) != on) Chrome.EnsureTopMost(this, on);
+            _cfg.TopMost = on;
+            Store.Save(_cfg);
+            UpdatePinState();
+            ShowHint(on ? "窗口已置顶：会一直浮在其他窗口上面" : "已取消置顶");
+        }
+
+        private void UpdatePinState()
+        {
+            if (_pinBtn == null) return;
+            _pinBtn.Active = _wantTopMost;
+            _pinTip?.SetToolTip(_pinBtn, _wantTopMost ? "窗口已置顶，点一下取消" : "让窗口始终浮在最前面");
         }
 
         /// <summary>标题只占文字宽度并居中，避免整行空白区域也能点（右侧要留给编辑按钮）</summary>
@@ -648,6 +720,11 @@ namespace Work
             }
 
             _scroll.Invalidate();
+            if (_pinBtn != null)
+            {
+                _pinBtn.BackColor = Ui.Bg;
+                _pinBtn.Invalidate();
+            }
             if (_titleBar != null)
             {
                 _titleBar.BackColor = Ui.CaptionBg;
@@ -1193,7 +1270,7 @@ namespace Work
             }
 
             using var dlg = new EntryDialog("新增快捷入口", "", "", p.Entries, null);
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (Ui.ShowModal(dlg, this) != DialogResult.OK) return;
 
             p.Entries.Add(new Entry { Name = dlg.EntryName, Path = dlg.EntryPath });
             Store.Save(_cfg);
@@ -1206,7 +1283,7 @@ namespace Work
             if (p == null || en == null) return;
 
             using var dlg = new EntryDialog("修改快捷入口", en.Name, en.Path, p.Entries, en);
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (Ui.ShowModal(dlg, this) != DialogResult.OK) return;
 
             en.Name = dlg.EntryName;
             en.Path = dlg.EntryPath;
@@ -1305,7 +1382,7 @@ namespace Work
                 Filter = "配置文件 (*.json)|*.json",
                 InitialDirectory = AppContext.BaseDirectory
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (Ui.ShowShellDialog(dlg, this) != DialogResult.OK) return;
 
             var cfg = Store.LoadFromFile(dlg.FileName);
             if (cfg == null)
@@ -1334,7 +1411,7 @@ namespace Work
                 FileName = "快捷打开-配置备份.json",
                 InitialDirectory = AppContext.BaseDirectory
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (Ui.ShowShellDialog(dlg, this) != DialogResult.OK) return;
 
             if (Store.SaveToFile(_cfg, dlg.FileName, silent: false))
             {
