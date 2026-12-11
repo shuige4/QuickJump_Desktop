@@ -692,6 +692,10 @@ namespace Work
                 foreach (var c in CardControls()) c.IsSelected = false;
             }
 
+            // 卡片本身也要换样子：淡底 + 虚线描边 + 右上角空心圈，让人一眼看出“现在在选东西”
+            foreach (var c in CardControls()) c.EditMode = on;
+            foreach (var a in _flow.Controls.OfType<AddCardControl>()) a.EditMode = on;
+
             _btnEdit.Visible = !on;
             _btnSelectAll.Visible = on;
             _btnDeleteSel.Visible = on;
@@ -700,7 +704,19 @@ namespace Work
             _layoutEditButtons?.Invoke();
             UpdateEditStatus();
             UpdateHintText();
+            if (Current != null) _lblSub.Text = SubText(Current);
             Cursor = Cursors.Default;
+        }
+
+        /// <summary>标题下方的说明文字：编辑模式下换成选择操作的说明，避免写着“单击打开”却点不开</summary>
+        private string SubText(Project p)
+        {
+            if (p.Entries.Count == 0)
+                return "这里还没有快捷入口 —— 点「＋ 新增入口」，或把文件夹直接拖进窗口";
+
+            return _editMode
+                ? $"正在选择   ·   点卡片选中 / 取消   ·   可多选   ·   共 {p.Entries.Count} 个快捷入口"
+                : $"共 {p.Entries.Count} 个快捷入口   ·   单击打开   ·   右键改颜色 / 修改 / 删除   ·   按住拖动可排序";
         }
 
         /// <summary>按文字长度自动调按钮宽度，避免「取消全选」「删除所选 (10)」被截断</summary>
@@ -856,9 +872,7 @@ namespace Work
             }
 
             _lblTitle.Text = p.Name;
-            _lblSub.Text = p.Entries.Count == 0
-                ? "这里还没有快捷入口 —— 点「＋ 新增入口」，或把文件夹直接拖进窗口"
-                : $"共 {p.Entries.Count} 个快捷入口   ·   单击打开   ·   右键改颜色 / 修改 / 删除   ·   按住拖动可排序";
+            _lblSub.Text = SubText(p);
             LayoutHeader();
 
             foreach (var en in p.Entries)
@@ -868,7 +882,8 @@ namespace Work
                     Radius = Px(10),
                     AccentColor = CardControl.ParseColor(en.Color),
                     Size = new Size(Px(238), Px(74)),
-                    Margin = new Padding(0, 0, Px(12), Px(12))
+                    Margin = new Padding(0, 0, Px(12), Px(12)),
+                    EditMode = _editMode
                 };
                 // 用 MouseUp 明确区分左右键：Click 在自绘控件上右键也会触发，会把菜单顶掉
                 card.MouseDown += (s, e) =>
@@ -941,7 +956,8 @@ namespace Work
             var add = new AddCardControl
             {
                 Radius = Px(10),
-                Size = new Size(Px(238), Px(74))
+                Size = new Size(Px(238), Px(74)),
+                EditMode = _editMode
             };
             add.MouseUp += (_, e) =>
             {

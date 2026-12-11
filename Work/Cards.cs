@@ -1139,8 +1139,22 @@ namespace Work
         private int _radius = 10;
         private Color _accent = Color.Empty;
         private bool _selected;
+        private bool _editMode;
 
         internal Entry Model { get; }
+
+        /// <summary>是否处于批量编辑（选择）状态：卡片换成可勾选的样子</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool EditMode
+        {
+            get => _editMode;
+            set
+            {
+                if (_editMode == value) return;
+                _editMode = value;
+                Invalidate();
+            }
+        }
 
         /// <summary>编辑模式下的选中状态</summary>
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -1235,6 +1249,14 @@ namespace Work
                 borderColor = Ui.Accent;
                 borderWidth = 2f;
             }
+            else if (_editMode)
+            {
+                // 编辑态：不是原来的普通卡片，也不是选中态 —— 淡底 + 虚线强调色描边，
+                // 让每个卡片一眼就看得出“现在可以点选”。
+                fillColor = _hover ? Ui.Tint(Ui.Accent, 0.92f) : Ui.Tint(Ui.Accent, 0.965f);
+                borderColor = _hover ? Ui.Accent : Ui.Tint(Ui.Accent, 0.30f);
+                borderWidth = 1.3f;
+            }
             else
             {
                 fillColor = _hover ? Ui.Hover : (hasColor ? Ui.Tint(_accent, 0.90f) : Ui.CardBg);
@@ -1250,12 +1272,17 @@ namespace Work
                     using var fill = new SolidBrush(fillColor);
                     g.FillPath(fill, path);
                     using var pen = new Pen(borderColor, borderWidth);
+                    if (_editMode && !_selected)
+                    {
+                        // 悬停时用实线，平时虚线 —— 跟“新增入口”卡片的虚线语言保持一致
+                        if (!_hover) pen.DashPattern = new[] { 3f, 3f };
+                    }
                     g.DrawPath(pen, path);
                 }
             }
 
-            // 左侧色条：有颜色标记时常显，否则悬停时显示
-            if (hasColor || _hover)
+            // 左侧色条：有颜色标记时常显，否则悬停时显示（编辑态下色条让位给勾选框，避免太花）
+            if ((hasColor || _hover) && !_editMode)
             {
                 using var brush = new SolidBrush(hasColor ? _accent : Ui.Accent);
                 int barH = hasColor ? Height - (Radius + 6) * 2 : 22;
@@ -1285,6 +1312,15 @@ namespace Work
                 });
                 textWidth = Math.Max(10, textWidth - d);
             }
+            else if (_editMode)
+            {
+                // 未选中：空心圈，提示“这里点一下就能选”
+                int d = Ui.Px(16);
+                var circle = new Rectangle(Width - d - Ui.Px(10), Ui.Px(10), d, d);
+                using var pen = new Pen(_hover ? Ui.Accent : Ui.Tint(Ui.Accent, 0.45f), Math.Max(1.2f, Ui.Scale * 1.2f));
+                g.DrawEllipse(pen, circle);
+                textWidth = Math.Max(10, textWidth - d);
+            }
 
             var name = string.IsNullOrWhiteSpace(Model.Name) ? "(未命名)" : Model.Name;
             var nameRect = new Rectangle(pad, Height / 2 - NameFont.Height - 1, textWidth, NameFont.Height + 1);
@@ -1304,6 +1340,20 @@ namespace Work
 
         private bool _hover;
         private int _radius = 10;
+        private bool _editMode;
+
+        /// <summary>编辑（选择）态下这张卡片不能点，画得淡一点，别让人误以为还能新增</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool EditMode
+        {
+            get => _editMode;
+            set
+            {
+                if (_editMode == value) return;
+                _editMode = value;
+                Invalidate();
+            }
+        }
 
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         [System.ComponentModel.DefaultValue(10)]
@@ -1334,12 +1384,13 @@ namespace Work
             {
                 if (path.PointCount > 0)
                 {
-                    if (_hover)
+                    bool hot = _hover && !_editMode;
+                    if (hot)
                     {
                         using var fill = new SolidBrush(Ui.AddCardHover);
                         g.FillPath(fill, path);
                     }
-                    using var pen = new Pen(_hover ? Ui.Accent : Ui.AddCardBorder, 1.2f)
+                    using var pen = new Pen(hot ? Ui.Accent : (_editMode ? Ui.Border : Ui.AddCardBorder), 1.2f)
                     {
                         DashStyle = DashStyle.Dash,
                         DashPattern = new[] { 4f, 3f }
@@ -1349,7 +1400,8 @@ namespace Work
             }
 
             var textRect = new Rectangle(0, 0, Width, Height);
-            TextRenderer.DrawText(g, "＋  新增入口", FontText, textRect, _hover ? Ui.Accent : Ui.TextSub,
+            TextRenderer.DrawText(g, "＋  新增入口", FontText, textRect,
+                _editMode ? Ui.HintFg : (_hover ? Ui.Accent : Ui.TextSub),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
