@@ -11,6 +11,7 @@ namespace Work
 
         private readonly Panel _topBar = new();
         private readonly Panel _header = new();
+        private TitleBar? _titleBar;
         private readonly ProjectPicker _cbo = new();
         private readonly Label _lblTitle = new();
         private readonly Label _lblSub = new();
@@ -29,7 +30,7 @@ namespace Work
 
         private readonly Button _btnEdit = Ui.MakeButton("编辑", 58, 24, false);
         private readonly Button _btnSelectAll = Ui.MakeButton("全选", 58, 24, false);
-        private readonly Button _btnDeleteSel = Ui.MakeButton("删除所选", 84, 24, false);
+        private readonly Button _btnDeleteSel = Ui.MakeButton("删除", 84, 24, false);
         private readonly Button _btnDone = Ui.MakeButton("取消", 58, 24, true);
         private readonly System.Windows.Forms.Timer _hintTimer = new();
 
@@ -44,6 +45,12 @@ namespace Work
         private Point _dragStart;
         private bool _dragStarted;
         private bool _layingOut;
+
+        private Rectangle _normalBounds;
+        private FormWindowState _lastState = FormWindowState.Normal;
+        private bool _fixingBounds;
+        private bool _inSizeMove;
+        private System.Windows.Forms.Timer? _frameGuard;
 
         public Form1()
         {
@@ -74,12 +81,117 @@ namespace Work
         {
             base.OnHandleCreated(e);
             ApplyTitleBarTheme();
+            StartFrameGuard();
+        }
+
+        /// <summary>
+        /// 每隔一会儿做一次极轻量的自检：客户区要是被系统按“有标题栏”压下去了，立刻顶回来。
+        /// 只在几何尺寸真的不对时才动手，平时就是两次取矩形。
+        /// </summary>
+        private void StartFrameGuard()
+        {
+            if (_frameGuard != null) return;
+            _frameGuard = new System.Windows.Forms.Timer { Interval = 800 };
+            _frameGuard.Tick += (_, _) => Chrome.EnsureFrameless(this);
+            _frameGuard.Start();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (_frameGuard != null)
+            {
+                _frameGuard.Stop();
+                _frameGuard.Dispose();
+                _frameGuard = null;
+            }
+            base.OnFormClosed(e);
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
             ApplyTitleBarTheme();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+
+            var st = WindowState;
+            Chrome.Dbg($"OnResize st={st} last={_lastState} Bounds={Bounds} normal={_normalBounds} client={ClientSize}");
+            if (!_fixingBounds && st == FormWindowState.Normal)
+            {
+                // 去掉系统标题栏后 WinForms 算还原尺寸会偏：还原的那一刻尺寸是对的，
+                // 紧接着系统还会再按“有标题栏”改一次（窗口变高一截）。
+                // 这里记住正常状态下的窗口大小，还原后按它摆正，摆两次把那一改盖掉。
+                if (_lastState != FormWindowState.Normal && _normalBounds.Width > 0)
+                {
+                    ScheduleRestoreFix(_normalBounds);
+                }
+                else
+                {
+                    _normalBounds = Bounds;
+                }
+            }
+            _lastState = st;
+
+            // 最大化/还原时窗口变大变小的区域系统不一定重画，不整窗刷一遍会残留别处的画面
+            if (st != FormWindowState.Minimized) Invalidate(true);
+        }
+
+        /// <summary>
+        /// 还原后把窗口尺寸摆回“正常状态”的大小。立刻摆一次，再晚一点补一次，
+        /// 因为系统往往在这一轮消息之后又按“有标题栏”把高度改大。
+        /// </summary>
+        private void ScheduleRestoreFix(Rectangle target)
+        {
+            if (_inSizeMove) return;
+
+            void Apply()
+            {
+                if (IsDisposed || _inSizeMove) return;
+                if (WindowState != FormWindowState.Normal) return;
+                _normalBounds = target;
+                if (Bounds.Width == target.Width && Bounds.Height == target.Height) return;
+                _fixingBounds = true;
+                Bounds = target;
+                _fixingBounds = false;
+            }
+
+            BeginInvoke(new Action(Apply));
+
+            var t = new System.Windows.Forms.Timer { Interval = 260 };
+            t.Tick += (_, _) =>
+            {
+                t.Stop();
+                t.Dispose();
+                Apply();
+            };
+            t.Start();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // 去掉系统标题栏，改用自己的自绘标题条（只留一圈缩放边框）
+            if (Chrome.HandleNcCalcSize(ref m)) return;
+            if (Chrome.HandleNcPaint(this, ref m)) return;
+            if (Chrome.HandleNcActivate(this, ref m)) return;
+
+            base.WndProc(ref m);
+
+            // 拖大小 / 拖窗口期间不要插手尺寸
+            if (m.Msg == 0x0231) _inSizeMove = true;      // WM_ENTERSIZEMOVE
+            if (m.Msg == 0x0232) _inSizeMove = false;     // WM_EXITSIZEMOVE
+
+            // 注意：这里千万不要在 WM_MOVE 里 Invalidate/Update。
+            // 自绘非客户区之后曾经出现过“拖完一块区域是空的”，当时以为是客户区没重画，
+            // 实际是 WM_NCACTIVATE 把系统标题栏画了上去（见 Chrome.HandleNcActivate）。
+            // 那个问题修掉之后，移动窗口时客户区由 DWM 自己搬移，画面本来就是对的；
+            // 再每移动一步整窗重画一次只会把拖动拖成幻灯片（实测 CPU 32 倍，还更花）。
+            // 激活 / 还原 / DPI 变化的瞬间，系统偶尔会自己按“有标题栏”重算一次非客户区，
+            // 客户区就被压下去一条标题栏。这里每次状态变化后自检一遍，压下去了就顶回来。
+            if (m.Msg == 0x0006 || m.Msg == 0x0086 || m.Msg == 0x0007 || m.Msg == 0x02E0)
+                Chrome.EnsureFrameless(this);
         }
 
         private Project? Current
@@ -332,6 +444,11 @@ namespace Work
             Controls.Add(_header);
             Controls.Add(_topBar);
 
+            // 自己画标题栏，顶在最上面（Dock=Top 后加入的排在最外侧）
+            var titleBar = new TitleBar(this) { Height = Px(34) };
+            _titleBar = titleBar;
+            Controls.Add(titleBar);
+
             ResumeLayout(true);
         }
 
@@ -531,6 +648,11 @@ namespace Work
             }
 
             _scroll.Invalidate();
+            if (_titleBar != null)
+            {
+                _titleBar.BackColor = Ui.CaptionBg;
+                _titleBar.Invalidate(true);
+            }
 
             // 菜单（主题项已挪到顶栏按钮，这里只需重套一遍配色）
             Ui.StyleMenu(_cardMenu, 9.5f);
@@ -547,6 +669,7 @@ namespace Work
             _flow.Invalidate(true);
             Update();
             ApplyTitleBarTheme();
+            Chrome.RepaintFrame(this);
         }
 
         /// <summary>让标题栏跟着主题走（深色主题下不再是刺眼的白色标题栏）</summary>
@@ -612,7 +735,7 @@ namespace Work
         private void UpdateEditStatus()
         {
             int n = SelectedEntries().Count;
-            _btnDeleteSel.Text = n > 0 ? $"删除所选 ({n})" : "删除所选";
+            _btnDeleteSel.Text = n > 0 ? $"删除 ({n})" : "删除";
             FitButton(_btnSelectAll);
             FitButton(_btnDeleteSel);
             _btnDeleteSel.Enabled = n > 0;
@@ -1210,7 +1333,7 @@ namespace Work
                 "2. 单击卡片 → 用资源管理器打开对应目录。\r\n" +
                 "3. 右键卡片 → 改颜色标记、修改名称 / 路径、复制路径、删除。\r\n" +
                 "4. 按住卡片拖动可以调整顺序，常用的放前面。\r\n" +
-                "5. 底部右下角「编辑」→ 点卡片多选 → 「删除所选」批量删除。\r\n" +
+                "5. 右上角「编辑」→ 点卡片多选 → 「删除所选」批量删除。\r\n" +
                 "6. 卡片区的「＋ 新增入口」可以随时加按钮，数量不限；文件夹直接拖进窗口也能批量新增。\r\n" +
                 "7. 所有配置保存在程序目录的 config.json，可用「⋯」菜单导入 / 导出备份。\r\n\r\n" +
                 "说明：本地路径保存时会校验是否存在；映射盘与共享路径只校验格式，不会主动连接，\r\n" +

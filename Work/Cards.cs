@@ -86,6 +86,11 @@ namespace Work
         internal static Color MenuPressed { get; private set; } = Color.FromArgb(230, 240, 255);
         internal static Color MenuCheck { get; private set; } = Color.FromArgb(224, 236, 255);
 
+        /// <summary>自绘标题栏：底色比顶栏再深一档，但保持界面同色调（不用纯黑）</summary>
+        internal static Color CaptionBg { get; private set; } = Color.FromArgb(238, 242, 248);
+        internal static Color CaptionFg { get; private set; } = Color.FromArgb(26, 38, 58);
+        internal static Color CaptionBtnHover { get; private set; } = Color.FromArgb(226, 233, 242);
+
         /// <summary>切换夜间 / 浅色主题</summary>
         internal static void SetDark(bool dark)
         {
@@ -130,6 +135,10 @@ namespace Work
                 MenuHoverBorder = Color.FromArgb(62, 78, 104);
                 MenuPressed = Color.FromArgb(52, 64, 82);
                 MenuCheck = Color.FromArgb(60, 76, 100);
+
+                CaptionBg = Color.FromArgb(20, 23, 29);
+                CaptionFg = Color.FromArgb(226, 231, 240);
+                CaptionBtnHover = Color.FromArgb(40, 46, 56);
             }
             else
             {
@@ -171,6 +180,10 @@ namespace Work
                 MenuHoverBorder = Color.FromArgb(214, 228, 252);
                 MenuPressed = Color.FromArgb(230, 240, 255);
                 MenuCheck = Color.FromArgb(224, 236, 255);
+
+                CaptionBg = Color.FromArgb(238, 242, 248);
+                CaptionFg = Color.FromArgb(26, 38, 58);
+                CaptionBtnHover = Color.FromArgb(226, 233, 242);
             }
         }
 
@@ -544,6 +557,9 @@ namespace Work
         private readonly List<string> _items = new();
         private int _index = -1;
         private bool _hover;
+        private ContextMenuStrip? _menu;
+        private long _closedTicks;
+        private bool _closedByItem;
 
         internal event EventHandler? SelectionChanged;
 
@@ -587,7 +603,35 @@ namespace Work
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Left) OpenMenu();
+            if (e.Button != MouseButtons.Left) return;
+
+            // 菜单还开着：这一下就当「收起来」，不要又弹一个新的
+            if (_menu != null)
+            {
+                CloseMenu();
+                return;
+            }
+
+            // 点击别处时菜单会先自己关掉，然后这次点击才落到这里；
+            // 如果刚刚才因为「点了外面」关掉，就不再重新展开，实现点第二次收起
+            if (!_closedByItem && _closedTicks != 0 &&
+                Environment.TickCount64 - _closedTicks < 600)
+            {
+                _closedTicks = 0;
+                return;
+            }
+
+            OpenMenu();
+        }
+
+        private void CloseMenu()
+        {
+            var m = _menu;
+            _menu = null;
+            _closedTicks = Environment.TickCount64;
+            _closedByItem = false;
+            try { m?.Close(); }
+            catch { /* 已经销毁 */ }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -656,11 +700,16 @@ namespace Work
             }
 
             Ui.StyleMenu(menu, 9.5f);
-            menu.Closed += (_, _) =>
+            menu.Closed += (_, e) =>
             {
+                if (ReferenceEquals(_menu, menu)) _menu = null;
+                _closedTicks = Environment.TickCount64;
+                _closedByItem = e.CloseReason == ToolStripDropDownCloseReason.ItemClicked;
                 try { BeginInvoke(new Action(menu.Dispose)); }
                 catch { /* 控件已销毁，交给 GC */ }
             };
+            _menu = menu;
+            _closedTicks = 0;
             menu.Show(this, new Point(0, Height + Ui.Px(4)));
         }
     }
