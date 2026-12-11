@@ -308,6 +308,22 @@ namespace Work
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_FRAMECHANGED = 0x0020;
+        private const uint SWP_NOREDRAW = 0x0008;
+
+        /// <summary>
+        /// 只挪位置、不触发任何重绘的移动（滚动用）。
+        /// 普通 SetWindowPos 挪一个带几十个子窗口的容器，系统会挨个给子窗口排失效重绘，
+        /// 单帧能卡掉几十甚至两百多毫秒，滚动就一顿一顿的；带 NOREDRAW 只改窗口位置，
+        /// 由 DWM 直接合成新位置，卡片内容不需要重画。
+        /// </summary>
+        internal static void MoveNoRedraw(IntPtr hWnd, int x, int y)
+        {
+            if (hWnd == IntPtr.Zero) return;
+            SetWindowPos(hWnd, IntPtr.Zero, x, y, 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        }
+
+        /// <summary>
 
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_TOPMOST = 0x00000008;

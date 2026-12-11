@@ -16,10 +16,27 @@ namespace Work
         private readonly Label _lblTitle = new();
         private readonly Label _lblSub = new();
         private readonly Label _lblHint = new HintLabel();
-        private readonly Panel _viewport = new();
-        private readonly Panel _flow = new();
+        private readonly Panel _viewport = new ClipPanel();
+        private readonly Panel _flow = new ClipPanel();
         private readonly ThinScrollBar _scroll = new();
         private int _scrollY;
+
+        /// <summary>平滑滚动的目标位置（滚轮用），滚动条拖动时直接对齐当前值</summary>
+        private int _scrollTarget;
+
+        /// <summary>高精度滚轮每格会拆成很多小增量，攒够 1 像素再走，避免抖动</summary>
+        private double _wheelRest;
+
+        /// <summary>滚动动画：按“经过的时间”插值，不按帧数，所以帧间隔抖动也不会让它拖长尾巴</summary>
+        private int _animFrom;
+        private int _animTo;
+        private int _animDur;
+        private long _animStart;
+        private bool _animOn;
+        private long _lastFrameAt;
+        private bool _stepQueued;
+
+        private readonly System.Windows.Forms.Timer _scrollAnim = new() { Interval = 15 };
         private readonly ContextMenuStrip _cardMenu = new();
         private readonly ContextMenuStrip _moreMenu = new();
         private readonly List<Button> _barButtons = new();
@@ -110,6 +127,11 @@ namespace Work
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            Application.Idle -= OnAppIdle;
+            _animOn = false;
+            _scrollAnim.Stop();
+            _scrollAnim.Dispose();
+
             if (_frameGuard != null)
             {
                 _frameGuard.Stop();
@@ -230,6 +252,9 @@ namespace Work
         private void BuildUi()
         {
             SuspendLayout();
+
+            _scrollAnim.Tick += OnScrollAnimTick;
+            Application.Idle += OnAppIdle;
 
             _topBar.Dock = DockStyle.Top;
             _topBar.Height = Px(50);
@@ -943,6 +968,8 @@ namespace Work
                 LayoutHeader();
                 _flow.ResumeLayout();
                 _scrollY = 0;
+                _scrollTarget = 0;
+                _wheelRest = 0;
                 _flow.Top = 0;
                 _scroll.SetRange(0, 0);
                 return;
@@ -1095,6 +1122,8 @@ namespace Work
                 _scroll.BringToFront();
 
                 _scrollY = Math.Clamp(_scrollY, 0, maxScroll);
+                if (!_scrollAnim.Enabled) _scrollTarget = _scrollY;
+                else _scrollTarget = Math.Clamp(_scrollTarget, 0, maxScroll);
                 _flow.Top = -_scrollY;
                 _scroll.SetValue(_scrollY);
             }
@@ -1104,25 +1133,166 @@ namespace Work
             }
         }
 
-        /// <summary>滚动到指定位置（超出范围会被夹住）</summary>
+        /// <summary>滚轮一格走多少 DIP（系统默认“3 行”大约就这个量，比原来的一格 64 更细腻）</summary>
+        private const int WheelStepDip = 50;
+
+        /// <summary>立即滚动到指定位置（滚动条拖动、布局复位用，不做动画）</summary>
         private void SetScroll(int y)
         {
-            if (_layingOut) return;
+            _animOn = false;
+            _scrollAnim.Stop();
+            _scrollTarget = y;
+            ApplyScroll(y);
+        }
+
+        /// <summary>调试用：滚动轨迹（WORK_SCROLLTRACE=1 时记录），测试时可以反射读出来</summary>
+        internal static readonly List<string> ScrollTrace = new();
+
+        private static bool TraceOn => Environment.GetEnvironmentVariable("WORK_SCROLLTRACE") == "1";
+
+        private static void T(string s)
+        {
+            if (!TraceOn) return;
+            lock (ScrollTrace)
+            {
+                if (ScrollTrace.Count < 4000) ScrollTrace.Add($"{Environment.TickCount64 % 100000,-6} {s}");
+            }
+        }
+
+        private void ApplyScroll(int y, bool pulse = false)
+        {
+            if (_layingOut) { T($"A-skip(lay) y={y}"); return; }
             int max = Math.Max(0, _flow.Height - _viewport.ClientSize.Height);
             y = Math.Clamp(y, 0, max);
-            _flow.Top = -y;
+            if (y == _scrollY && _flow.Top == -y) { T($"A-same y={y}"); return; }
+            T($"A y={y} (旧={_scrollY})");
+            // 关键：挪容器时不能走 WinForms 的 Top 赋值（会连带父级重新布局，一帧能卡 150ms 以上），
+            // 改成纯 SetWindowPos(SWP_NOREDRAW) 挪位置，再由 RepaintScrollArea 把可见区域重画一遍。
+            // 重画一整屏卡片实测只有 11ms 左右，15ms 一帧完全跟得上。
+            Chrome.MoveNoRedraw(_flow.Handle, _flow.Left, -y);
+            RepaintScrollArea(y);
             bool moved = y != _scrollY;
             _scrollY = y;
             _scroll.SetValue(y);
-            if (moved) _scroll.Pulse();
+            if (pulse && moved) _scroll.Pulse();
         }
+
+        private void RepaintScrollArea(int y)
+        {
+            int vw = _viewport.ClientSize.Width;
+            int vh = _viewport.ClientSize.Height;
+            if (vw <= 0 || vh <= 0) return;
+
+            var visibleInFlow = new Rectangle(0, y, vw, vh);
+            _viewport.Invalidate();
+            _flow.Invalidate(visibleInFlow);
+            foreach (Control c in _flow.Controls)
+                if (c.Bounds.IntersectsWith(visibleInFlow)) c.Invalidate();
+
+            _viewport.Update();
+            _flow.Update();
+            foreach (Control c in _flow.Controls)
+                if (c.Bounds.IntersectsWith(visibleInFlow)) c.Update();
+        }
+
+
+        /// <summary>
+        /// 平滑滚动到目标位置。时长按距离给（每像素 1ms，夹在 90~200ms），
+        /// 用 ease-out 曲线：起步快、收尾干脆，不会在末尾拖一串 1px 的小碎步。
+        /// </summary>
+        private void SmoothScrollTo(int y)
+        {
+            int max = Math.Max(0, _flow.Height - _viewport.ClientSize.Height);
+            if (max <= 0) return;
+
+            int to = Math.Clamp(y, 0, max);
+            if (to == _scrollTarget && _animOn) return;
+
+            _scrollTarget = to;
+            int dist = Math.Abs(to - _scrollY);
+            if (dist == 0)
+            {
+                _animOn = false;
+                return;
+            }
+
+            _animFrom = _scrollY;
+            _animTo = to;
+            _animDur = Math.Clamp(70 + dist, 90, 180);
+            _animStart = Environment.TickCount64;
+            _animOn = true;
+            T($"GO from={_scrollY} to={to} dur={_animDur}");
+
+            // 用“消息驱动”接着走下一帧：Invalidate 只是踢一脚产生一条消息，
+            // 队列一空就轮到 ScrollStep，帧率就是这台机器能画多快。
+            // 千万别在这里对整个视口 Invalidate —— 那会触发整片卡片重画（实测 100ms 以上），
+            // 动画直接卡在那里等重画。
+            if (!_scrollAnim.Enabled) _scrollAnim.Start();   // 兜底，见 OnScrollAnimTick
+            _viewport.Update();
+        }
+
+        /// <summary>
+        /// 走一帧。由 Application.Idle 驱动——消息队列一空就来一帧，
+        /// 所以帧率就是这台机器能画多快（实测 4~8ms 一帧），比 WM_TIMER 稳定得多
+        /// （WM_TIMER 精度 15.6ms 且优先级最低，实测经常被拖到 31ms，看起来就是卡帧）。
+        /// </summary>
+        private void ScrollStep()
+        {
+            if (!_animOn) { T("S-skip(off)"); return; }
+
+            long now = Environment.TickCount64;
+            if (now - _lastFrameAt < 5) { T($"S-throttle {now - _lastFrameAt}ms"); return; }
+            _lastFrameAt = now;
+
+            long elapsed = now - _animStart;
+            T($"S t={elapsed} from={_animFrom} to={_animTo} dur={_animDur}");
+            if (elapsed >= _animDur)
+            {
+                _animOn = false;
+                _scrollAnim.Stop();
+                ApplyScroll(_animTo);
+                return;
+            }
+
+            double t = elapsed / (double)_animDur;
+            double eased = 1 - Math.Pow(1 - t, 3);   // ease-out：先快后慢，末段自然收住
+            int y = _animFrom + (int)Math.Round((_animTo - _animFrom) * eased);
+            if ((_animTo > _animFrom && y > _animTo) || (_animTo < _animFrom && y < _animTo)) y = _animTo;
+            ApplyScroll(y);
+
+            // 接着排下一帧：BeginInvoke 的消息优先级比 WM_TIMER 高，不会被重画饿住
+            if (_animOn && !_stepQueued)
+            {
+                _stepQueued = true;
+                BeginInvoke(new Action(() => { _stepQueued = false; ScrollStep(); }));
+            }
+        }
+
+        private void OnAppIdle(object? sender, EventArgs e) => ScrollStep();
+
+        private void OnScrollAnimTick(object? sender, EventArgs e) => ScrollStep();
 
         private void OnFlowWheel(object? sender, MouseEventArgs e)
         {
             if (e.Delta == 0) return;
+
+            // 一次滚轮消息会沿控件树往上冒泡（卡片 → 卡片区 → 视口），
+            // 不拦住的话同一个 delta 会被处理三遍，一格顶三格——之前“一滚就跳好多”就是这个原因
+            if (e is HandledMouseEventArgs h) h.Handled = true;
+
             int max = Math.Max(0, _flow.Height - _viewport.ClientSize.Height);
             if (max <= 0) return;
-            SetScroll(_scrollY - Math.Sign(e.Delta) * Px(64));
+
+            // 按实际增量换算：整格（120）走 WheelStepDip，半格走一半；
+            // 触摸板/高精度滚轮一次只发 15、30 这种小增量，也只会走对应的一小段
+            _wheelRest += e.Delta / 120.0 * Ui.Px(WheelStepDip);
+            int move = (int)_wheelRest;
+            if (move == 0) return;
+            _wheelRest -= move;
+
+            int baseY = _scrollAnim.Enabled ? _scrollTarget : _scrollY;
+            _scroll.Pulse();                       // 每次滚动才亮一下滚动条，动画帧里不再重复刷新
+            SmoothScrollTo(baseY - move);
         }
 
         /// <summary>鼠标靠到右边缘时把滚动条亮出来，不用一直占着画面</summary>

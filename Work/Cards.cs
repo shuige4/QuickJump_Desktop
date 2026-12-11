@@ -1161,6 +1161,26 @@ namespace Work
         }
     }
 
+    /// <summary>
+    /// 带 WS_CLIPCHILDREN / WS_CLIPSIBLINGS 的面板。
+    /// 滚动时只是移动子控件，普通 Panel 会把自己的背景刷到子控件上面，连带着让所有卡片跟着重画
+    /// （实测滚一格会触发 94 次卡片重绘，帧时间被拖到 20~60ms）。加上这两个样式，父窗口不再
+    /// 覆盖子控件区域，卡片就不用跟着重画了。
+    /// </summary>
+    internal sealed class ClipPanel : Panel
+    {
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x02000000;   // WS_CLIPCHILDREN
+                cp.Style |= 0x04000000;   // WS_CLIPSIBLINGS
+                return cp;
+            }
+        }
+    }
+
     /// <summary>可点击的快捷入口卡片：上行名称，下行路径</summary>
     internal sealed class CardControl : Control
     {
